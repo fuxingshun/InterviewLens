@@ -1,0 +1,44 @@
+server:
+  port: 8080
+spring:
+  datasource:
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    url: jdbc:mysql://localhost:3306/interview_lens?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
+    username: root
+    password: ${INTERVIEWLENS_DB_PASSWORD:}
+  data:
+    redis:
+      host: localhost
+      port: 6379
+  application:
+    name: interviewlens-backend
+  profiles:
+    active: local
+  servlet:
+    multipart:
+      max-file-size: 200MB
+      max-request-size: 220MB
+
+
+logging:
+  level:
+    com.interviewlens: DEBUG
+
+interview-lens:
+  storage:
+    root-path: ../storage
+  llm:
+    provider: openai-compatible
+    model-name: ""
+    streaming: true
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+
+mybatis-plus:
+  mapper-locations: classpath*:mapper/**/*.xml
+  configuration:
+    map-underscore-to-camel-case: true
