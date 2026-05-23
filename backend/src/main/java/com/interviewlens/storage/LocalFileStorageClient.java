@@ -50,6 +50,15 @@ public class LocalFileStorageClient implements FileStorageService {
         return new StoredFile(rootPath.relativize(target).toString().replace('\\', '/'), checksum, Files.size(target));
     }
 
+    @Override
+    public Path resolve(String storagePath) {
+        Path resolved = rootPath.resolve(storagePath).normalize();
+        if (!resolved.startsWith(rootPath)) {
+            throw BusinessException.badRequest("Invalid storage path");
+        }
+        return resolved;
+    }
+
     private static String extensionOf(String filename) {
         int dotIndex = filename.lastIndexOf('.');
         if (dotIndex < 0 || dotIndex == filename.length() - 1) {

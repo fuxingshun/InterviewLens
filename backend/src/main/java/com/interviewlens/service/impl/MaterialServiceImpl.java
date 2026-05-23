@@ -23,7 +23,7 @@ import org.springframework.web.multipart.MultipartFile;
 public class MaterialServiceImpl implements MaterialService {
 
     private static final long MAX_RESUME_SIZE = 20L * 1024 * 1024;
-    private static final long MAX_SOURCE_ZIP_SIZE = 200L * 1024 * 1024;
+    private static final long MAX_SOURCE_ZIP_SIZE = 400L * 1024 * 1024;
     private static final long MAX_JD_SIZE = 20L * 1024 * 1024;
     private static final Set<String> RESUME_EXTENSIONS = Set.of("pdf", "docx", "md", "markdown", "txt");
     private static final Set<String> JD_EXTENSIONS = Set.of("pdf", "docx", "md", "markdown", "txt");
@@ -92,7 +92,7 @@ public class MaterialServiceImpl implements MaterialService {
 
     private static void validateSourceZip(MultipartFile file, String extension) {
         if (file.getSize() > MAX_SOURCE_ZIP_SIZE) {
-            throw BusinessException.badRequest("Source package must be no larger than 200MB");
+            throw BusinessException.badRequest("Source package must be no larger than 400MB");
         }
         if (!"zip".equals(extension)) {
             throw BusinessException.badRequest("Source package must be a zip file");

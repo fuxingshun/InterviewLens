@@ -38,4 +38,24 @@ public class InMemoryInterviewTaskService implements InterviewTaskService {
         task.setStatus(TaskStatus.UPLOADED);
         task.setProgress(10);
     }
+
+    @Override
+    public void markParsing(String taskId) {
+        InterviewTask task = getTask(taskId);
+        task.setStatus(TaskStatus.PARSING);
+        task.setProgress(30);
+    }
+
+    @Override
+    public void markReady(String taskId) {
+        InterviewTask task = getTask(taskId);
+        task.setStatus(TaskStatus.READY);
+        task.setProgress(100);
+    }
+
+    @Override
+    public void markFailed(String taskId) {
+        InterviewTask task = getTask(taskId);
+        task.setStatus(TaskStatus.FAILED);
+    }
 }

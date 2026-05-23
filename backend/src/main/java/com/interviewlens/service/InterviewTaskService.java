@@ -10,4 +10,10 @@ public interface InterviewTaskService {
     InterviewTask getTask(String taskId);
 
     void markUploaded(String taskId);
+
+    void markParsing(String taskId);
+
+    void markReady(String taskId);
+
+    void markFailed(String taskId);
 }
