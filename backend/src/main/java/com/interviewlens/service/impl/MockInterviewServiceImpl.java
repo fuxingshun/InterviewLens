@@ -1,0 +1,123 @@
+package com.interviewlens.service.impl;
+
+import com.interviewlens.dto.request.ConversationMessageRequest;
+import com.interviewlens.dto.request.GenerateAnswerDraftRequest;
+import com.interviewlens.dto.request.GenerateMockQuestionRequest;
+import com.interviewlens.dto.response.AnswerDraftResponse;
+import com.interviewlens.dto.response.ConversationMessageResponse;
+import com.interviewlens.dto.response.SourcePackageParseResponse;
+import com.interviewlens.dto.response.TaskParseResultResponse;
+import com.interviewlens.llm.LlmClient;
+import com.interviewlens.service.MaterialParseService;
+import com.interviewlens.service.MockInterviewService;
+import com.interviewlens.service.PromptTemplateService;
+import java.util.List;
+import org.springframework.stereotype.Service;
+import org.springframework.util.StringUtils;
+
+@Service
+public class MockInterviewServiceImpl implements MockInterviewService {
+
+    private static final int MAX_RESUME_CONTEXT_CHARS = 6000;
+    private static final int MAX_CONVERSATION_CHARS = 4000;
+    private static final String QUESTION_PROMPT = "mock-interview-question-system.md";
+    private static final String ANSWER_PROMPT = "mock-interview-answer-system.md";
+
+    private final MaterialParseService materialParseService;
+    private final PromptTemplateService promptTemplateService;
+    private final LlmClient llmClient;
+
+    public MockInterviewServiceImpl(
+            MaterialParseService materialParseService,
+            PromptTemplateService promptTemplateService,
+            LlmClient llmClient
+    ) {
+        this.materialParseService = materialParseService;
+        this.promptTemplateService = promptTemplateService;
+        this.llmClient = llmClient;
+    }
+
+    @Override
+    public ConversationMessageResponse generateNextQuestion(String taskId, GenerateMockQuestionRequest request) {
+        TaskParseResultResponse parseResult = materialParseService.getParseResult(taskId);
+        String userPrompt = """
+                # 候选人材料
+                %s
+
+                # 历史对话
+                %s
+
+                请生成下一句面试官提问。
+                """.formatted(buildMaterialContext(parseResult), buildConversationContext(request.messages()));
+        String content = llmClient.generate(promptTemplateService.load(QUESTION_PROMPT), userPrompt);
+        return new ConversationMessageResponse("AI", content);
+    }
+
+    @Override
+    public AnswerDraftResponse generateAnswerDraft(String taskId, GenerateAnswerDraftRequest request) {
+        TaskParseResultResponse parseResult = materialParseService.getParseResult(taskId);
+        String userPrompt = """
+                # 候选人材料
+                %s
+
+                # 当前面试官问题
+                %s
+
+                # 历史对话
+                %s
+
+                请生成一段候选人可直接参考的回答。
+                """.formatted(
+                buildMaterialContext(parseResult),
+                request.question().trim(),
+                buildConversationContext(request.messages())
+        );
+        String content = llmClient.generate(promptTemplateService.load(ANSWER_PROMPT), userPrompt);
+        return new AnswerDraftResponse(content);
+    }
+
+    private static String buildMaterialContext(TaskParseResultResponse parseResult) {
+        StringBuilder builder = new StringBuilder();
+        builder.append("任务ID: ").append(parseResult.taskId()).append('\n');
+        builder.append("简历文本:\n").append(limit(parseResult.resume().rawText(), MAX_RESUME_CONTEXT_CHARS)).append("\n\n");
+        builder.append("源码包摘要:\n");
+        for (SourcePackageParseResponse sourcePackage : parseResult.sourcePackages()) {
+            builder.append("- 项目名: ").append(sourcePackage.projectName()).append('\n');
+            builder.append("  纳入文件数: ").append(sourcePackage.includedFileCount()).append('\n');
+            builder.append("  跳过文件数: ").append(sourcePackage.skippedFileCount()).append('\n');
+            builder.append("  关键文件: ").append(String.join(", ", sourcePackage.directoryEntries())).append('\n');
+            if (!sourcePackage.riskItems().isEmpty()) {
+                builder.append("  风险提示: ").append(String.join(", ", sourcePackage.riskItems())).append('\n');
+            }
+        }
+        return builder.toString();
+    }
+
+    private static String buildConversationContext(List<ConversationMessageRequest> messages) {
+        if (messages == null || messages.isEmpty()) {
+            return "暂无历史对话。";
+        }
+
+        StringBuilder builder = new StringBuilder();
+        for (ConversationMessageRequest message : messages) {
+            if (message == null || !StringUtils.hasText(message.role()) || !StringUtils.hasText(message.content())) {
+                continue;
+            }
+            builder.append(message.role().trim()).append(": ").append(message.content().trim()).append('\n');
+            if (builder.length() >= MAX_CONVERSATION_CHARS) {
+                break;
+            }
+        }
+        return limit(builder.toString(), MAX_CONVERSATION_CHARS);
+    }
+
+    private static String limit(String value, int maxChars) {
+        if (value == null) {
+            return "";
+        }
+        if (value.length() <= maxChars) {
+            return value;
+        }
+        return value.substring(0, maxChars) + "\n[内容已截断]";
+    }
+}

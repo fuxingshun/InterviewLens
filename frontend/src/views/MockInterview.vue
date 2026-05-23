@@ -2,6 +2,9 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ArrowLeft, Clock, MagicStick, Position, SwitchButton, User } from '@element-plus/icons-vue'
+import { ElMessage } from 'element-plus'
+import { generateAnswerDraft, generateNextQuestion } from '../api/mockInterview'
+import type { ConversationMessage } from '../types/mockInterview'
 import { formatInterviewTime } from '../utils/interviewPrototype'
 
 type MessageRole = 'ai' | 'user'
@@ -16,18 +19,15 @@ const router = useRouter()
 const inputText = ref('')
 const interviewTimer = ref(0)
 const messagesEnd = ref<HTMLElement>()
-const messages = ref<Message[]>([
-  {
-    role: 'ai',
-    text: '你好！我是你的AI面试官。我已经阅读了你的简历，看起来你在技术开发方面有不错的经验。我们先从自我介绍开始吧？',
-  },
-])
+const messages = ref<Message[]>([])
+const generatingQuestion = ref(false)
+const generatingAnswer = ref(false)
 
 let timerId: number | undefined
-let replyId: number | undefined
 
 const formattedTime = computed(() => formatInterviewTime(interviewTimer.value))
 const position = computed(() => String(route.query.position ?? ''))
+const taskId = computed(() => String(route.query.taskId ?? ''))
 
 watch(
   messages,
@@ -41,43 +41,89 @@ onMounted(() => {
   timerId = window.setInterval(() => {
     interviewTimer.value += 1
   }, 1000)
+  void loadOpeningQuestion()
 })
 
 onBeforeUnmount(() => {
   window.clearInterval(timerId)
-  window.clearTimeout(replyId)
 })
 
-function sendMessage(text = inputText.value) {
+async function loadOpeningQuestion() {
+  if (!taskId.value) {
+    messages.value.push({
+      role: 'ai',
+      text: '你好！我是你的 AI 面试官。我们先从自我介绍开始吧？',
+    })
+    return
+  }
+
+  await requestNextQuestion()
+}
+
+async function sendMessage(text = inputText.value) {
   const answer = text.trim()
-  if (!answer) return
+  if (!answer || generatingQuestion.value) return
 
   messages.value.push({ role: 'user', text: answer })
   inputText.value = ''
+  await requestNextQuestion()
+}
 
-  window.clearTimeout(replyId)
-  replyId = window.setTimeout(() => {
-    messages.value.push({
-      role: 'ai',
-      text: '好的。接下来我会结合你的项目经历继续追问。请你选择一个最能体现技术深度的项目，说明背景、你的职责和最终结果。',
-    })
-  }, 900)
+async function requestNextQuestion() {
+  if (!taskId.value || generatingQuestion.value) return
+
+  try {
+    generatingQuestion.value = true
+    const response = await generateNextQuestion(taskId.value, toApiMessages())
+    messages.value.push({ role: 'ai', text: response.content })
+  } catch (error) {
+    ElMessage.error(resolveRequestError(error, '面试官提问生成失败'))
+  } finally {
+    generatingQuestion.value = false
+  }
 }
 
 function handleAnswerKeydown(event: KeyboardEvent) {
   if (event.key === 'Enter' && !event.shiftKey) {
     event.preventDefault()
-    sendMessage()
+    void sendMessage()
   }
 }
 
-function autoGenerateAnswer() {
-  inputText.value =
-    '你好，面试官。我主要从事软件开发工作，熟悉前后端协作、工程化和项目交付。最近的项目中，我负责核心模块设计、性能优化和问题排查，也参与了需求拆解和上线后的迭代。'
+async function autoGenerateAnswer() {
+  const question = [...messages.value].reverse().find((message) => message.role === 'ai')?.text
+  if (!taskId.value || !question || generatingAnswer.value) return
+
+  try {
+    generatingAnswer.value = true
+    const response = await generateAnswerDraft(taskId.value, question, toApiMessages())
+    inputText.value = response.content
+  } catch (error) {
+    ElMessage.error(resolveRequestError(error, '参考回答生成失败'))
+  } finally {
+    generatingAnswer.value = false
+  }
 }
 
 async function endInterview() {
   await router.push({ name: 'upload' })
+}
+
+function toApiMessages(): ConversationMessage[] {
+  return messages.value.map((message) => ({
+    role: message.role === 'ai' ? 'AI' : 'USER',
+    content: message.text,
+  }))
+}
+
+function resolveRequestError(error: unknown, fallback: string) {
+  if (typeof error === 'object' && error && 'response' in error) {
+    const response = (error as { response?: { data?: { message?: string } } }).response
+    if (response?.data?.message) {
+      return response.data.message
+    }
+  }
+  return fallback
 }
 </script>
 
@@ -140,14 +186,25 @@ async function endInterview() {
               <p>{{ message.text }}</p>
             </div>
           </div>
+
+          <div v-if="generatingQuestion" class="message-row">
+            <span class="message-avatar">
+              <el-icon><MagicStick /></el-icon>
+            </span>
+            <div class="message-body">
+              <small>AI 面试官</small>
+              <p>正在结合你的材料生成下一问...</p>
+            </div>
+          </div>
+
           <span ref="messagesEnd" />
         </div>
 
         <div class="chat-composer">
           <div class="composer-tools">
-            <button type="button" @click="autoGenerateAnswer">
+            <button type="button" :disabled="generatingAnswer || generatingQuestion" @click="autoGenerateAnswer">
               <el-icon><MagicStick /></el-icon>
-              不知道怎么回答？自动生成
+              {{ generatingAnswer ? '正在生成...' : '不知道怎么回答？自动生成' }}
             </button>
           </div>
 
@@ -157,7 +214,7 @@ async function endInterview() {
               placeholder="输入你的回答...（按 Enter 发送）"
               @keydown="handleAnswerKeydown"
             />
-            <button type="button" :disabled="!inputText.trim()" @click="sendMessage()">
+            <button type="button" :disabled="!inputText.trim() || generatingQuestion" @click="sendMessage()">
               <el-icon><Position /></el-icon>
             </button>
           </div>
@@ -452,6 +509,11 @@ async function endInterview() {
 
 .composer-tools button:hover {
   background: var(--figma-accent);
+}
+
+.composer-tools button:disabled {
+  color: var(--figma-muted-foreground);
+  cursor: not-allowed;
 }
 
 .composer-tools .el-icon {
