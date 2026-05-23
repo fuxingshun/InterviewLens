@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import {
   ArrowLeft,
   ArrowRight,
@@ -19,6 +20,11 @@ import {
   UploadFilled,
   User,
 } from '@element-plus/icons-vue'
+import { ElMessage } from 'element-plus'
+import { uploadMaterial } from '../api/material'
+import { createTask } from '../api/task'
+import { useTaskStore } from '../stores/taskStore'
+import type { TargetRole } from '../types/task'
 import { formatFileSize, formatInterviewTime } from '../utils/interviewPrototype'
 
 type AppState = 'upload' | 'interview'
@@ -33,10 +39,13 @@ const initialMessage =
   '你好！我是你的AI面试官。我已经阅读了你的简历，看起来你在前端开发方面有不错的经验。我们先从自我介绍开始吧？'
 
 const appState = ref<AppState>('upload')
+const router = useRouter()
+const taskStore = useTaskStore()
 const resumeFile = ref<File | null>(null)
 const codeFile = ref<File | null>(null)
 const jobPosition = ref('')
 const jdText = ref('')
+const isSubmitting = ref(false)
 const resumeDrag = ref(false)
 const codeDrag = ref(false)
 const inputText = ref('')
@@ -50,7 +59,7 @@ let timerId: number | undefined
 let replyId: number | undefined
 
 const formattedTime = computed(() => formatInterviewTime(interviewTimer.value))
-const canStart = computed(() => Boolean(resumeFile.value))
+const canStart = computed(() => Boolean(resumeFile.value) && !isSubmitting.value)
 
 watch(appState, (state) => {
   window.clearInterval(timerId)
@@ -125,9 +134,28 @@ function removeFile(target: 'resume' | 'code') {
   }
 }
 
-function startAnalysis() {
-  if (!canStart.value) return
-  appState.value = 'interview'
+async function startAnalysis() {
+  if (!resumeFile.value || isSubmitting.value) return
+
+  try {
+    isSubmitting.value = true
+    const task = await createTask({
+      taskName: buildTaskName(),
+      targetRole: inferTargetRole(jobPosition.value),
+    })
+
+    await uploadMaterial(task.id, 'RESUME', resumeFile.value)
+    if (codeFile.value) {
+      await uploadMaterial(task.id, 'SOURCE_ZIP', codeFile.value)
+    }
+
+    taskStore.setCurrentTask(task.id)
+    await router.push({ name: 'parse-progress', query: { taskId: task.id } })
+  } catch (error) {
+    ElMessage.error(resolveUploadError(error))
+  } finally {
+    isSubmitting.value = false
+  }
 }
 
 function sendMessage(text = inputText.value) {
@@ -167,6 +195,32 @@ function endInterview() {
 
 function returnToUpload() {
   appState.value = 'upload'
+}
+
+function buildTaskName() {
+  const position = jobPosition.value.trim()
+  if (position) {
+    return `${position} 面试准备`
+  }
+  return `面试准备 ${new Date().toLocaleString('zh-CN', { hour12: false })}`
+}
+
+function inferTargetRole(position: string): TargetRole {
+  const normalized = position.toLowerCase()
+  if (normalized.includes('agent')) return 'AI_AGENT'
+  if (normalized.includes('ai') || normalized.includes('人工智能')) return 'AI_APPLICATION'
+  if (normalized.includes('java') || normalized.includes('后端')) return 'JAVA_BACKEND'
+  return 'GENERAL'
+}
+
+function resolveUploadError(error: unknown) {
+  if (typeof error === 'object' && error && 'response' in error) {
+    const response = (error as { response?: { data?: { message?: string } } }).response
+    if (response?.data?.message) {
+      return response.data.message
+    }
+  }
+  return '材料上传失败，请检查文件类型和后端服务状态'
 }
 </script>
 
@@ -234,7 +288,7 @@ function returnToUpload() {
                       ref="resumeInput"
                       class="hidden-input"
                       type="file"
-                      accept=".pdf,.doc,.docx"
+                      accept=".pdf,.docx,.md,.markdown,.txt"
                       @change="selectFile($event, 'resume')"
                     />
 
@@ -255,7 +309,7 @@ function returnToUpload() {
                       <span class="upload-orb primary">
                         <el-icon><UploadFilled /></el-icon>
                       </span>
-                      <p>点击或拖拽上传简历 (PDF / Word)</p>
+                      <p>点击或拖拽上传简历 (PDF / DOCX / Markdown / TXT)</p>
                     </template>
                   </div>
                 </div>
@@ -281,7 +335,7 @@ function returnToUpload() {
                       ref="codeInput"
                       class="hidden-input"
                       type="file"
-                      accept=".zip,.rar,.tar,.gz"
+                      accept=".zip"
                       @change="selectFile($event, 'code')"
                     />
 
@@ -302,7 +356,7 @@ function returnToUpload() {
                       <span class="upload-orb neutral">
                         <el-icon><Files /></el-icon>
                       </span>
-                      <p>点击或拖拽上传源码 (.zip / .rar)</p>
+                      <p>点击或拖拽上传源码 (.zip)</p>
                     </template>
                   </div>
                 </div>
@@ -342,7 +396,7 @@ function returnToUpload() {
                 <span>{{ canStart ? '核心资料已就绪' : '请先上传您的个人简历以继续' }}</span>
               </p>
               <button class="primary-action" type="button" :disabled="!canStart" @click="startAnalysis">
-                模拟面试
+                {{ isSubmitting ? '上传中...' : '开始解析' }}
                 <el-icon><ArrowRight /></el-icon>
               </button>
             </div>

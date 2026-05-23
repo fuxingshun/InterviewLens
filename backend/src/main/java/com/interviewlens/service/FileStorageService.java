@@ -1,0 +1,10 @@
+package com.interviewlens.service;
+
+import com.interviewlens.storage.StoredFile;
+import java.io.IOException;
+import org.springframework.web.multipart.MultipartFile;
+
+public interface FileStorageService {
+
+    StoredFile store(String taskId, MultipartFile file) throws IOException;
+}
