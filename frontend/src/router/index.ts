@@ -12,7 +12,7 @@ const router = createRouter({
           path: '',
           name: 'upload',
           component: () => import('../views/UploadCenter.vue'),
-          meta: { title: '上传中心' },
+          meta: { title: 'AI Interview Pro' },
         },
         {
           path: 'parse-progress',
