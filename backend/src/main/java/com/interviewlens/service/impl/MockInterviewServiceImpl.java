@@ -56,6 +56,9 @@ public class MockInterviewServiceImpl implements MockInterviewService {
                 # 历史对话
                 %s
 
+                # 已问问题列表
+                %s
+
                 # 本次生成上下文
                 generationRequestId: %s
                 generatedAt: %s
@@ -66,6 +69,7 @@ public class MockInterviewServiceImpl implements MockInterviewService {
                 buildMaterialContext(parseResult),
                 buildResumeOutlineContext(parseResult),
                 buildConversationContext(request.messages()),
+                buildAskedQuestionContext(request.messages()),
                 UUID.randomUUID(),
                 Instant.now()
         );
@@ -138,6 +142,30 @@ public class MockInterviewServiceImpl implements MockInterviewService {
             }
         }
         return limit(builder.toString(), MAX_CONVERSATION_CHARS);
+    }
+
+    private static String buildAskedQuestionContext(List<ConversationMessageRequest> messages) {
+        if (messages == null || messages.isEmpty()) {
+            return "暂无已问问题。";
+        }
+
+        StringBuilder builder = new StringBuilder();
+        int index = 1;
+        for (ConversationMessageRequest message : messages) {
+            if (message == null || !"AI".equalsIgnoreCase(message.role()) || !StringUtils.hasText(message.content())) {
+                continue;
+            }
+            builder.append(index)
+                    .append(". ")
+                    .append(limit(message.content().trim(), 220))
+                    .append('\n');
+            index++;
+        }
+        if (builder.isEmpty()) {
+            return "暂无已问问题。";
+        }
+        builder.append("要求：下一问不得重复上述已问问题；如需继续同一主题，必须从候选人上一轮回答中选择更具体的细节追问。");
+        return limit(builder.toString(), 2000);
     }
 
     private static String limit(String value, int maxChars) {

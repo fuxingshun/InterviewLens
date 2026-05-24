@@ -1,5 +1,55 @@
 # DEV_LOG
 
+## 2026-05-24 - 完成文本 1v1 模拟面试会话持久化
+
+### 背景
+
+TODO 中 P0 的“文本 1v1 模拟面试会话持久化”要求把当前前端内存态的即时 mock 面试改造为后端持久化会话。此前 `MockInterview.vue` 只把对话保存在页面状态中，刷新后会丢失；后端已有 `mock_sessions` 和 `answer_records` 表、Entity、Mapper，但没有真实业务写入。
+
+### 本次改动
+
+- 新增 `MockSessionService`，负责创建、查询、提交回答和结束模拟面试会话。
+- 新增 `AnswerRecordService`，负责保存会话中的面试官问题、用户回答和 AI 下一问/追问；评分和建议字段本次保留为空，留给后续“评分和报告”任务写入。
+- 新增持久化会话接口：
+  - `POST /api/tasks/{taskId}/mock-sessions`
+  - `GET /api/mock-sessions/{sessionId}`
+  - `POST /api/mock-sessions/{sessionId}/answers`
+  - `POST /api/mock-sessions/{sessionId}/end`
+- `MockInterviewServiceImpl` 生成下一问时增加“已问问题列表”上下文，要求模型避免重复已问问题；如果继续同一主题，需要基于用户上一轮回答追问更具体细节。
+- 前端 `MockInterview.vue` 改为优先依赖 `sessionId`：
+  - 没有 `sessionId` 时创建后端会话，并把 `sessionId` 写回路由 query。
+  - 有 `sessionId` 时调用详情接口恢复历史消息。
+  - 提交回答时调用 session answer 接口，刷新页面后可恢复会话。
+  - 结束面试时调用后端结束接口。
+- 保留旧即时 mock 接口 `/api/tasks/{taskId}/mock-interview/messages` 和 `/api/tasks/{taskId}/mock-interview/answer-draft`，避免破坏已有调用和测试。
+
+### 验证
+
+```bash
+mvn -Dtest=MockInterviewControllerTest test
+mvn test
+npm run build
+```
+
+结果：mock 面试控制器 10 个测试通过；后端完整测试 37 个通过；前端构建通过。前端构建仍有既有的 `@vueuse/core` Rolldown pure annotation 警告和 chunk size 警告，未影响产物生成。
+
+### 补充修复
+
+- 修复从任务入口再次进入模拟面试时总是创建崭新会话的问题。
+- `POST /api/tasks/{taskId}/mock-sessions` 现在会优先返回该任务最近的 `ACTIVE` 会话；只有没有活跃会话时才生成新的开场问题并创建新会话。
+- 增加回归测试覆盖同一任务重复进入模拟面试时复用原 session、保留历史消息且不额外调用 LLM 生成新开场题。
+- 修复对话页左上“返回首页”误调用结束会话接口的问题；现在返回首页会保留 `ACTIVE` 会话，只有显式点击“结束面试”才会把会话标记为 `COMPLETED`。
+- 为兼容此前被误结束的会话，任务入口在找不到 `ACTIVE` 会话时会恢复该任务最近一次会话并重新置为 `ACTIVE`，避免首页“模拟面试”入口直接开新对话。
+- 复查 Spring AI ChatMemory 文档后，本次没有引入框架内存仓库；当前项目已通过业务表 `mock_sessions` / `answer_records` 持久化，并在每次模型调用时把历史对话和已问问题列表显式传入 prompt。后续如果改造 `SpringAiLlmClient`，可按 Spring AI 文档使用 `MessageChatMemoryAdvisor` 并通过 `ChatMemory.CONVERSATION_ID` 传入 `sessionId`。
+
+验证：
+
+```bash
+mvn -Dtest=MockInterviewControllerTest test
+```
+
+结果：mock 面试控制器 12 个测试通过。
+
 ## 2026-05-24 - 主页增加最近任务和题库找回入口
 
 ### 背景

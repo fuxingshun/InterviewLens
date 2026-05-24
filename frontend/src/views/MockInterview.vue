@@ -4,8 +4,15 @@ import { useRoute, useRouter } from 'vue-router'
 import { ArrowLeft, Clock, MagicStick, Position, SwitchButton, User } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import MarkdownIt from 'markdown-it'
-import { generateAnswerDraft, generateNextQuestion } from '../api/mockInterview'
-import type { ConversationMessage } from '../types/mockInterview'
+import {
+  createMockSession,
+  endMockSession,
+  generateAnswerDraft,
+  generateNextQuestion,
+  getMockSession,
+  submitMockAnswer,
+} from '../api/mockInterview'
+import type { ConversationMessage, MockSessionResponse } from '../types/mockInterview'
 import { formatInterviewTime } from '../utils/interviewPrototype'
 
 type MessageRole = 'ai' | 'user'
@@ -23,6 +30,8 @@ const messagesEnd = ref<HTMLElement>()
 const messages = ref<Message[]>([])
 const generatingQuestion = ref(false)
 const generatingAnswer = ref(false)
+const activeTaskId = ref('')
+const activeSessionId = ref('')
 const markdown = new MarkdownIt({
   html: false,
   linkify: true,
@@ -33,7 +42,8 @@ let timerId: number | undefined
 
 const formattedTime = computed(() => formatInterviewTime(interviewTimer.value))
 const position = computed(() => String(route.query.position ?? ''))
-const taskId = computed(() => String(route.query.taskId ?? ''))
+const taskId = computed(() => activeTaskId.value || String(route.query.taskId ?? ''))
+const routeSessionId = computed(() => String(route.query.sessionId ?? ''))
 
 watch(
   messages,
@@ -47,14 +57,22 @@ onMounted(() => {
   timerId = window.setInterval(() => {
     interviewTimer.value += 1
   }, 1000)
-  void loadOpeningQuestion()
+  void initializeSession()
 })
 
 onBeforeUnmount(() => {
   window.clearInterval(timerId)
 })
 
-async function loadOpeningQuestion() {
+async function initializeSession() {
+  activeTaskId.value = String(route.query.taskId ?? '')
+  activeSessionId.value = routeSessionId.value
+
+  if (activeSessionId.value) {
+    await restoreSession(activeSessionId.value)
+    return
+  }
+
   if (!taskId.value) {
     messages.value.push({
       role: 'ai',
@@ -63,7 +81,45 @@ async function loadOpeningQuestion() {
     return
   }
 
-  await requestNextQuestion()
+  try {
+    generatingQuestion.value = true
+    const session = await createMockSession(taskId.value)
+    applySession(session)
+    await router.replace({
+      name: 'mock-interview',
+      query: {
+        ...route.query,
+        taskId: session.taskId,
+        sessionId: session.id,
+      },
+    })
+  } catch (error) {
+    ElMessage.error(resolveRequestError(error, '模拟面试会话创建失败'))
+  } finally {
+    generatingQuestion.value = false
+  }
+}
+
+async function restoreSession(sessionId: string) {
+  try {
+    generatingQuestion.value = true
+    const session = await getMockSession(sessionId)
+    applySession(session)
+    if (String(route.query.taskId ?? '') !== session.taskId) {
+      await router.replace({
+        name: 'mock-interview',
+        query: {
+          ...route.query,
+          taskId: session.taskId,
+          sessionId: session.id,
+        },
+      })
+    }
+  } catch (error) {
+    ElMessage.error(resolveRequestError(error, '模拟面试会话恢复失败'))
+  } finally {
+    generatingQuestion.value = false
+  }
 }
 
 async function sendMessage(text = inputText.value) {
@@ -72,7 +128,23 @@ async function sendMessage(text = inputText.value) {
 
   messages.value.push({ role: 'user', text: answer })
   inputText.value = ''
+  if (activeSessionId.value) {
+    await submitAnswer(answer)
+    return
+  }
   await requestNextQuestion()
+}
+
+async function submitAnswer(answer: string) {
+  try {
+    generatingQuestion.value = true
+    const session = await submitMockAnswer(activeSessionId.value, answer)
+    applySession(session)
+  } catch (error) {
+    ElMessage.error(resolveRequestError(error, '面试官追问生成失败'))
+  } finally {
+    generatingQuestion.value = false
+  }
 }
 
 async function requestNextQuestion() {
@@ -111,14 +183,34 @@ async function autoGenerateAnswer() {
   }
 }
 
-async function endInterview() {
+async function goHome() {
   await router.push({ name: 'upload' })
+}
+
+async function finishInterview() {
+  if (activeSessionId.value) {
+    try {
+      await endMockSession(activeSessionId.value)
+    } catch (error) {
+      ElMessage.error(resolveRequestError(error, '结束面试失败'))
+    }
+  }
+  await goHome()
 }
 
 function toApiMessages(): ConversationMessage[] {
   return messages.value.map((message) => ({
     role: message.role === 'ai' ? 'AI' : 'USER',
     content: message.text,
+  }))
+}
+
+function applySession(session: MockSessionResponse) {
+  activeTaskId.value = session.taskId
+  activeSessionId.value = session.id
+  messages.value = session.messages.map((message) => ({
+    role: message.role === 'AI' ? 'ai' : 'user',
+    text: message.content,
   }))
 }
 
@@ -152,7 +244,7 @@ function renderAiMessage(text: string) {
           <el-icon><Clock /></el-icon>
           {{ formattedTime }}
         </div>
-        <button class="end-button" type="button" @click="endInterview">
+        <button class="end-button" type="button" @click="finishInterview">
           <el-icon><SwitchButton /></el-icon>
           结束面试
         </button>
@@ -162,7 +254,7 @@ function renderAiMessage(text: string) {
     <main class="interview-main">
       <section class="conversation-panel">
         <div class="conversation-header">
-          <button class="back-button" type="button" aria-label="返回首页" @click="endInterview">
+          <button class="back-button" type="button" aria-label="返回首页" @click="goHome">
             <el-icon><ArrowLeft /></el-icon>
           </button>
 
@@ -691,3 +783,4 @@ function renderAiMessage(text: string) {
   }
 }
 </style>
+

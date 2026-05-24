@@ -39,7 +39,7 @@
 - 核心业务表结构和 MyBatis-Plus Mapper 已落地，复杂查询 XML 暂未需要。
 - JD 文本输入已接入上传流程，会通过 `POST /api/tasks/{taskId}/materials/jd-text` 保存为 `JD` 材料，并在解析时写入 `jd_profiles`。
 - 题库生成、参考答案生成已从模拟面试中抽离为平级独立功能，后端会写入 `interview_questions` 和 `reference_answers`；独立题库页会按简历顺序扁平展示“问题 N + 可直接口述的参考答案”，并与模拟面试入口并列。题库生成已改为每批 3 道的追加生成，并对 DeepSeek/OpenAI-compatible 调用启用 JSON Mode、结构修复、JSON string 拆包、历史答案清洗和 1 道题降级兜底。
-- mock 面试目前是前端会话态 + 即时 LLM 调用，没有后端会话表、作答记录表、历史记录接口。
+- 文本 mock 面试已接入后端 `mock_sessions` 和 `answer_records`：创建会话、提交回答、恢复会话、结束会话已落库；完整历史列表、评分、报告仍待后续任务实现。
 - 评分、追问质量评估、面试报告生成、报告页仍未实现。
 - SSE/流式输出工具存在占位，但后端尚未提供流式生成接口。
 - 模型配置 API 和设置页仍是占位，API Key 加密存储还未实现。
@@ -112,16 +112,18 @@
 
 ### 5. 文本 1v1 模拟面试会话持久化
 
-- [ ] 新增 `MockSessionService`，负责创建、查询、结束模拟面试会话。
-- [ ] 新增 `AnswerRecordService`，负责保存每轮问题、用户回答、AI 追问、评分和建议。
-- [ ] 新增接口草案：
+- [x] 新增 `MockSessionService`，负责创建、查询、结束模拟面试会话；同一任务重复进入时会优先复用最近的 `ACTIVE` 会话，没有活跃会话时恢复最近一次历史会话，避免任务入口直接开新对话。
+- [x] 新增 `AnswerRecordService`，负责保存每轮问题、用户回答和 AI 追问；评分和建议字段保留，待 P0 第 6 项写入。
+- [x] 新增接口草案：
   - `POST /api/tasks/{taskId}/mock-sessions`
   - `GET /api/mock-sessions/{sessionId}`
   - `POST /api/mock-sessions/{sessionId}/answers`
   - `POST /api/mock-sessions/{sessionId}/end`
-- [ ] 每次生成下一问时带上已问问题列表，避免重复。
-- [ ] 每次用户回答后生成追问或进入下一题，并保存完整上下文。
-- [ ] 前端 `MockInterview.vue` 改为依赖 `sessionId`，刷新页面后可恢复会话。
+- [x] 每次生成下一问时带上已问问题列表，避免重复。
+- [x] 每次用户回答后生成追问或进入下一题，并保存完整上下文。
+- [x] 前端 `MockInterview.vue` 改为依赖 `sessionId`，刷新页面后可恢复会话。
+- [x] 从对话页返回首页时保留 `ACTIVE` 会话；只有点击“结束面试”才结束会话，避免历史任务入口重新进入时误开新会话。
+- [x] 当前模型上下文由 `answer_records` 还原为历史对话并显式传入 prompt；Spring AI `ChatMemory` 可作为后续 `SpringAiLlmClient` 内部增强，但本任务不依赖内存态仓库保存页面历史。
 
 ### 6. 评分和报告
 

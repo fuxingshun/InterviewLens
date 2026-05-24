@@ -8,17 +8,29 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.interviewlens.entity.AnswerRecord;
+import com.interviewlens.entity.InterviewTask;
+import com.interviewlens.entity.MockSession;
+import com.interviewlens.enums.TargetRole;
+import com.interviewlens.enums.TaskStatus;
 import com.interviewlens.dto.response.ResumeParseResponse;
 import com.interviewlens.dto.response.SourcePackageParseResponse;
 import com.interviewlens.dto.response.TaskParseResultResponse;
 import com.interviewlens.llm.LlmClient;
+import com.interviewlens.mapper.AnswerRecordMapper;
+import com.interviewlens.mapper.InterviewTaskMapper;
+import com.interviewlens.mapper.MockSessionMapper;
 import com.interviewlens.service.MaterialParseService;
 import java.time.Instant;
 import java.util.List;
+import java.util.UUID;
 import org.mockito.ArgumentCaptor;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -35,11 +47,219 @@ class MockInterviewControllerTest {
     @Autowired
     private MockMvc mockMvc;
 
+    @Autowired
+    private ObjectMapper objectMapper;
+
+    @Autowired
+    private InterviewTaskMapper interviewTaskMapper;
+
+    @Autowired
+    private MockSessionMapper mockSessionMapper;
+
+    @Autowired
+    private AnswerRecordMapper answerRecordMapper;
+
     @MockitoBean
     private MaterialParseService materialParseService;
 
     @MockitoBean
     private LlmClient llmClient;
+
+    @Test
+    void createsPersistentMockSessionWithOpeningQuestion() throws Exception {
+        String taskId = insertTask();
+        when(materialParseService.getParseResult(taskId)).thenReturn(parseResult(taskId));
+        when(llmClient.generate(anyString(), anyString()))
+                .thenReturn("请先介绍一下你在秒杀系统中的职责。");
+
+        String response = mockMvc.perform(post("/api/tasks/{taskId}/mock-sessions", taskId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(true))
+                .andExpect(jsonPath("$.data.taskId").value(taskId))
+                .andExpect(jsonPath("$.data.status").value("ACTIVE"))
+                .andExpect(jsonPath("$.data.messages[0].role").value("AI"))
+                .andExpect(jsonPath("$.data.messages[0].content", containsString("秒杀系统")))
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+
+        String sessionId = extractSessionId(response);
+        MockSession session = mockSessionMapper.selectById(sessionId);
+        assertThat(session).isNotNull();
+        assertThat(session.getTaskId()).isEqualTo(taskId);
+
+        List<AnswerRecord> records = answerRecordMapper.selectList(new LambdaQueryWrapper<AnswerRecord>()
+                .eq(AnswerRecord::getSessionId, sessionId));
+        assertThat(records).hasSize(1);
+        assertThat(records.getFirst().getQuestionText()).contains("秒杀系统");
+        assertThat(records.getFirst().getUserAnswer()).isNull();
+    }
+
+    @Test
+    void submitsAnswerPersistsRoundAndRestoresConversation() throws Exception {
+        String taskId = insertTask();
+        when(materialParseService.getParseResult(taskId)).thenReturn(parseResult(taskId));
+        when(llmClient.generate(anyString(), anyString()))
+                .thenReturn("请先介绍一下你在秒杀系统中的职责。")
+                .thenReturn("你提到库存扣减，Redis 和数据库一致性怎么保证？");
+
+        String createResponse = mockMvc.perform(post("/api/tasks/{taskId}/mock-sessions", taskId))
+                .andExpect(status().isOk())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+        String sessionId = extractSessionId(createResponse);
+
+        mockMvc.perform(post("/api/mock-sessions/{sessionId}/answers", sessionId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "answer": "我负责库存扣减和接口限流，主要用 Redis 预扣库存。"
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.messages[0].content", containsString("秒杀系统")))
+                .andExpect(jsonPath("$.data.messages[1].role").value("USER"))
+                .andExpect(jsonPath("$.data.messages[1].content", containsString("库存扣减")))
+                .andExpect(jsonPath("$.data.messages[2].content", containsString("一致性")));
+
+        List<AnswerRecord> records = answerRecordMapper.selectList(new LambdaQueryWrapper<AnswerRecord>()
+                .eq(AnswerRecord::getSessionId, sessionId)
+                .orderByAsc(AnswerRecord::getCreatedAt));
+        assertThat(records).hasSize(2);
+        assertThat(records.get(0).getUserAnswer()).contains("Redis 预扣库存");
+        assertThat(records.get(0).getAiFollowUp()).contains("一致性");
+        assertThat(records.get(1).getQuestionText()).contains("一致性");
+        assertThat(records.get(1).getUserAnswer()).isNull();
+
+        mockMvc.perform(get("/api/mock-sessions/{sessionId}", sessionId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.id").value(sessionId))
+                .andExpect(jsonPath("$.data.messages[2].content", containsString("一致性")));
+    }
+
+    @Test
+    void creatingSessionForTaskReusesActiveSessionInsteadOfStartingOver() throws Exception {
+        String taskId = insertTask();
+        when(materialParseService.getParseResult(taskId)).thenReturn(parseResult(taskId));
+        when(llmClient.generate(anyString(), anyString()))
+                .thenReturn("请先介绍一下你在秒杀系统中的职责。")
+                .thenReturn("你提到库存扣减，Redis 和数据库一致性怎么保证？");
+
+        String createResponse = mockMvc.perform(post("/api/tasks/{taskId}/mock-sessions", taskId))
+                .andExpect(status().isOk())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+        String sessionId = extractSessionId(createResponse);
+
+        mockMvc.perform(post("/api/mock-sessions/{sessionId}/answers", sessionId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "answer": "我负责库存扣减和接口限流，主要用 Redis 预扣库存。"
+                                }
+                                """))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(post("/api/tasks/{taskId}/mock-sessions", taskId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.id").value(sessionId))
+                .andExpect(jsonPath("$.data.messages[1].content", containsString("Redis 预扣库存")))
+                .andExpect(jsonPath("$.data.messages[2].content", containsString("一致性")));
+
+        List<MockSession> sessions = mockSessionMapper.selectList(new LambdaQueryWrapper<MockSession>()
+                .eq(MockSession::getTaskId, taskId));
+        assertThat(sessions).hasSize(1);
+        verify(llmClient, times(2)).generate(anyString(), anyString());
+    }
+
+    @Test
+    void creatingSessionForTaskRestoresLatestCompletedSession() throws Exception {
+        String taskId = insertTask();
+        when(materialParseService.getParseResult(taskId)).thenReturn(parseResult(taskId));
+        when(llmClient.generate(anyString(), anyString()))
+                .thenReturn("请先介绍一下你在秒杀系统中的职责。");
+
+        String createResponse = mockMvc.perform(post("/api/tasks/{taskId}/mock-sessions", taskId))
+                .andExpect(status().isOk())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+        String sessionId = extractSessionId(createResponse);
+
+        mockMvc.perform(post("/api/mock-sessions/{sessionId}/end", sessionId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("COMPLETED"));
+
+        mockMvc.perform(post("/api/tasks/{taskId}/mock-sessions", taskId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.id").value(sessionId))
+                .andExpect(jsonPath("$.data.status").value("ACTIVE"))
+                .andExpect(jsonPath("$.data.messages[0].content", containsString("秒杀系统")));
+
+        MockSession restoredSession = mockSessionMapper.selectById(sessionId);
+        assertThat(restoredSession.getStatus()).isEqualTo("ACTIVE");
+        assertThat(restoredSession.getEndedAt()).isNull();
+        verify(llmClient, times(1)).generate(anyString(), anyString());
+    }
+
+    @Test
+    void persistentSessionPromptIncludesAskedQuestionList() throws Exception {
+        String taskId = insertTask();
+        when(materialParseService.getParseResult(taskId)).thenReturn(parseResult(taskId));
+        when(llmClient.generate(anyString(), anyString()))
+                .thenReturn("请先介绍一下你在秒杀系统中的职责。")
+                .thenReturn("你提到 Redis 预扣库存，失败回滚怎么处理？");
+
+        String createResponse = mockMvc.perform(post("/api/tasks/{taskId}/mock-sessions", taskId))
+                .andExpect(status().isOk())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+        String sessionId = extractSessionId(createResponse);
+
+        mockMvc.perform(post("/api/mock-sessions/{sessionId}/answers", sessionId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "answer": "我主要做 Redis 预扣库存。"
+                                }
+                                """))
+                .andExpect(status().isOk());
+
+        ArgumentCaptor<String> userPrompt = ArgumentCaptor.forClass(String.class);
+        verify(llmClient, times(2)).generate(anyString(), userPrompt.capture());
+
+        String secondPrompt = userPrompt.getAllValues().get(1);
+        assertThat(secondPrompt)
+                .contains("# 已问问题列表")
+                .contains("请先介绍一下你在秒杀系统中的职责")
+                .contains("下一问不得重复上述已问问题");
+    }
+
+    @Test
+    void endsPersistentMockSession() throws Exception {
+        String taskId = insertTask();
+        when(materialParseService.getParseResult(taskId)).thenReturn(parseResult(taskId));
+        when(llmClient.generate(anyString(), anyString()))
+                .thenReturn("请先介绍一下你在秒杀系统中的职责。");
+
+        String createResponse = mockMvc.perform(post("/api/tasks/{taskId}/mock-sessions", taskId))
+                .andExpect(status().isOk())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+        String sessionId = extractSessionId(createResponse);
+
+        mockMvc.perform(post("/api/mock-sessions/{sessionId}/end", sessionId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("COMPLETED"));
+
+        MockSession session = mockSessionMapper.selectById(sessionId);
+        assertThat(session.getStatus()).isEqualTo("COMPLETED");
+        assertThat(session.getEndedAt()).isNotNull();
+    }
 
     @Test
     void generatesNextQuestionFromParsedMaterialsAndConversation() throws Exception {
@@ -242,5 +462,18 @@ class MockInterviewControllerTest {
                 )),
                 Instant.now()
         );
+    }
+
+    private String insertTask() {
+        String taskId = UUID.randomUUID().toString();
+        InterviewTask task = new InterviewTask(taskId, "Mock session persistence", TargetRole.JAVA_BACKEND);
+        task.setStatus(TaskStatus.READY);
+        task.setProgress(100);
+        interviewTaskMapper.insert(task);
+        return taskId;
+    }
+
+    private String extractSessionId(String responseBody) throws Exception {
+        return objectMapper.readTree(responseBody).path("data").path("id").asText();
     }
 }
