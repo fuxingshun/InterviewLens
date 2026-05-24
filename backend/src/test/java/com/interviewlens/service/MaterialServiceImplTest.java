@@ -8,6 +8,7 @@ import static org.mockito.Mockito.when;
 
 import com.interviewlens.common.error.BusinessException;
 import com.interviewlens.entity.InterviewTask;
+import com.interviewlens.mapper.MaterialFileMapper;
 import com.interviewlens.enums.FileType;
 import com.interviewlens.enums.TargetRole;
 import com.interviewlens.service.impl.MaterialServiceImpl;
@@ -24,7 +25,9 @@ class MaterialServiceImplTest {
 
     private final InterviewTaskService interviewTaskService = mock(InterviewTaskService.class);
     private final FileStorageService fileStorageService = mock(FileStorageService.class);
-    private final MaterialServiceImpl materialService = new MaterialServiceImpl(interviewTaskService, fileStorageService);
+    private final MaterialFileMapper materialFileMapper = mock(MaterialFileMapper.class);
+    private final MaterialServiceImpl materialService =
+            new MaterialServiceImpl(interviewTaskService, fileStorageService, materialFileMapper);
 
     @Test
     void sourceZipAllowsFilesUpTo400Mb() throws Exception {

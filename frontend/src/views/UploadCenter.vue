@@ -90,6 +90,7 @@ async function startMockInterview() {
 
   try {
     isSubmitting.value = true
+    const analyzingStartedAt = Date.now()
     const task = await createTask({
       taskName: buildTaskName(),
       targetRole: inferTargetRole(jobPosition.value),
@@ -101,6 +102,7 @@ async function startMockInterview() {
     }
 
     await parseTask(task.id)
+    await waitForMinimumAnalyzingTime(analyzingStartedAt)
     taskStore.setCurrentTask(task.id)
     await router.push({
       name: 'mock-interview',
@@ -114,6 +116,15 @@ async function startMockInterview() {
   } finally {
     isSubmitting.value = false
   }
+}
+
+function waitForMinimumAnalyzingTime(startedAt: number) {
+  const minimumDuration = 2500
+  const remaining = minimumDuration - (Date.now() - startedAt)
+  if (remaining <= 0) {
+    return Promise.resolve()
+  }
+  return new Promise((resolve) => window.setTimeout(resolve, remaining))
 }
 
 function buildTaskName() {
@@ -165,10 +176,10 @@ function resolveUploadError(error: unknown) {
     </header>
 
     <main class="home-main">
-      <section class="upload-screen">
+      <section v-if="!isSubmitting" class="upload-screen">
         <div class="hero-copy">
           <h1>准备材料，开启<span>定制化面试</span></h1>
-          <p>上传简历和项目源码包后，系统会先完成材料解析，然后直接进入 AI 模拟面试对话。</p>
+          <p>提供越丰富的背景信息，AI 模拟面试将越贴近真实场景。</p>
         </div>
 
         <div class="upload-card">
@@ -296,11 +307,27 @@ function resolveUploadError(error: unknown) {
               <span>{{ canStart ? '核心资料已就绪' : '请先上传个人简历以继续' }}</span>
             </p>
             <button class="primary-action" type="button" :disabled="!canStart" @click="startMockInterview">
-              {{ isSubmitting ? '准备面试中...' : '开始模拟面试' }}
+              {{ isSubmitting ? '准备面试中...' : '模拟面试' }}
               <el-icon><ArrowRight /></el-icon>
             </button>
           </div>
         </div>
+      </section>
+
+      <section v-else class="analyzing-screen">
+        <div class="analysis-spinner" aria-hidden="true">
+          <span class="spinner-ring outer" />
+          <span class="spinner-ring inner" />
+          <span class="spinner-core">
+            <el-icon><MagicStick /></el-icon>
+          </span>
+        </div>
+        <h2>AI 正在深度剖析您的资料</h2>
+        <p>
+          正在基于您的简历<span v-if="codeFile">和源码</span>，并结合{{
+            jobPosition.trim() ? `「${jobPosition.trim()}」岗位` : '目标岗位'
+          }}特征，为您定制专属面试题库和参考答案...
+        </p>
       </section>
     </main>
   </div>
@@ -318,11 +345,11 @@ function resolveUploadError(error: unknown) {
   top: 0;
   z-index: 20;
   display: flex;
-  height: 60px;
   align-items: center;
   justify-content: space-between;
-  border-bottom: 1px solid rgba(0, 0, 0, 0.08);
-  background: rgba(255, 255, 255, 0.9);
+  height: 64px;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.05);
+  background: rgba(255, 255, 255, 0.8);
   padding: 0 24px;
   backdrop-filter: blur(16px);
 }
@@ -374,19 +401,20 @@ function resolveUploadError(error: unknown) {
 }
 
 .home-main {
-  min-height: calc(100vh - 60px);
-  background: rgba(236, 236, 240, 0.28);
+  display: flex;
+  min-height: calc(100vh - 64px);
+  background: rgba(236, 236, 240, 0.1);
   overflow: hidden;
 }
 
 .upload-screen {
   width: min(100%, 1152px);
   margin: 0 auto;
-  padding: 38px 24px 64px;
+  padding: 40px 24px 64px;
 }
 
 .hero-copy {
-  margin: 0 auto 32px;
+  margin: 16px auto 32px;
   text-align: center;
 }
 
@@ -409,7 +437,7 @@ function resolveUploadError(error: unknown) {
 
 .hero-copy p {
   max-width: 720px;
-  margin: 15px auto 0;
+  margin: 12px auto 0;
   color: var(--figma-muted-foreground);
   font-size: 18px;
   line-height: 1.62;
@@ -422,7 +450,7 @@ function resolveUploadError(error: unknown) {
   border: 1px solid rgba(0, 0, 0, 0.08);
   border-radius: 18px;
   background: var(--figma-card);
-  box-shadow: 0 1px 2px rgba(3, 2, 19, 0.06);
+  box-shadow: 0 1px 2px rgba(3, 2, 19, 0.05);
 }
 
 .form-grid {
@@ -502,7 +530,7 @@ function resolveUploadError(error: unknown) {
 }
 
 .drop-zone.has-file {
-  border-color: rgba(3, 2, 19, 0.18);
+  border-color: rgba(3, 2, 19, 0.3);
   background: rgba(3, 2, 19, 0.035);
 }
 
@@ -525,7 +553,7 @@ function resolveUploadError(error: unknown) {
 }
 
 .upload-orb.primary {
-  background: rgba(3, 2, 19, 0.08);
+  background: rgba(3, 2, 19, 0.1);
   color: var(--figma-primary);
 }
 
@@ -538,7 +566,7 @@ function resolveUploadError(error: unknown) {
   margin: 0;
   color: var(--figma-muted-foreground);
   font-size: 14px;
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .file-row {
@@ -559,7 +587,7 @@ function resolveUploadError(error: unknown) {
 }
 
 .file-icon.primary {
-  background: rgba(3, 2, 19, 0.08);
+  background: rgba(3, 2, 19, 0.1);
   color: var(--figma-primary);
 }
 
@@ -679,7 +707,7 @@ function resolveUploadError(error: unknown) {
   justify-content: space-between;
   gap: 16px;
   border-top: 1px solid rgba(0, 0, 0, 0.08);
-  background: rgba(236, 236, 240, 0.44);
+  background: rgba(236, 236, 240, 0.4);
   padding: 16px 32px;
 }
 
@@ -717,6 +745,94 @@ function resolveUploadError(error: unknown) {
   background: var(--figma-muted);
   color: var(--figma-muted-foreground);
   cursor: not-allowed;
+}
+
+.analyzing-screen {
+  display: flex;
+  flex: 1;
+  min-height: calc(100vh - 64px);
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  padding: 24px;
+  text-align: center;
+}
+
+.analysis-spinner {
+  position: relative;
+  width: 128px;
+  height: 128px;
+  margin-bottom: 32px;
+}
+
+.spinner-ring,
+.spinner-core {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  border-radius: 999px;
+}
+
+.spinner-ring.outer {
+  inset: 0;
+  border: 4px solid rgba(3, 2, 19, 0.2);
+  border-top-color: var(--figma-primary);
+  animation: spin-clockwise 1.5s linear infinite;
+}
+
+.spinner-ring.inner {
+  inset: 16px;
+  border: 4px solid rgba(96, 165, 250, 0.2);
+  border-bottom-color: #60a5fa;
+  animation: spin-counter 2s linear infinite;
+}
+
+.spinner-core {
+  inset: 0;
+  color: var(--figma-primary);
+  font-size: 40px;
+  animation: pulse-core 1.6s ease-in-out infinite;
+}
+
+.analyzing-screen h2 {
+  margin: 0 0 12px;
+  color: var(--figma-foreground);
+  font-size: 24px;
+  font-weight: 800;
+  letter-spacing: 0;
+  line-height: 1.35;
+}
+
+.analyzing-screen p {
+  max-width: 448px;
+  margin: 0;
+  color: var(--figma-muted-foreground);
+  font-size: 16px;
+  line-height: 1.6;
+}
+
+@keyframes spin-clockwise {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes spin-counter {
+  to {
+    transform: rotate(-360deg);
+  }
+}
+
+@keyframes pulse-core {
+  0%,
+  100% {
+    opacity: 0.68;
+    transform: scale(0.96);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.04);
+  }
 }
 
 @media (max-width: 900px) {

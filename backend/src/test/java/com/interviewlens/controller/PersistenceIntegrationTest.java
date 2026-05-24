@@ -1,0 +1,162 @@
+package com.interviewlens.controller;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.test.context.TestPropertySource;
+import org.springframework.test.web.servlet.MockMvc;
+
+@SpringBootTest
+@AutoConfigureMockMvc
+@TestPropertySource(properties = "interview-lens.storage.root-path=target/test-storage/persistence")
+class PersistenceIntegrationTest {
+
+    @Autowired
+    private MockMvc mockMvc;
+
+    @Autowired
+    private ObjectMapper objectMapper;
+
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
+
+    @BeforeEach
+    void cleanStorage() throws Exception {
+        deleteRecursively(Path.of("target/test-storage/persistence"));
+    }
+
+    @Test
+    void taskAndMaterialMetadataAreStoredInDatabase() throws Exception {
+        String taskId = createTask("Persistent Java task");
+        upload(taskId, "RESUME", new MockMultipartFile(
+                "file",
+                "resume.txt",
+                MediaType.TEXT_PLAIN_VALUE,
+                "Java backend developer".getBytes(StandardCharsets.UTF_8)
+        ));
+
+        Integer taskCount = jdbcTemplate.queryForObject(
+                "select count(*) from interview_tasks where id = ? and status = ?",
+                Integer.class,
+                taskId,
+                "UPLOADED"
+        );
+        Integer materialCount = jdbcTemplate.queryForObject(
+                "select count(*) from material_files where task_id = ? and file_type = ? and parse_status = ?",
+                Integer.class,
+                taskId,
+                "RESUME",
+                "PENDING"
+        );
+
+        assertThat(taskCount).isEqualTo(1);
+        assertThat(materialCount).isEqualTo(1);
+    }
+
+    @Test
+    void parseResultIsStoredAndLoadedFromDatabase() throws Exception {
+        String taskId = createTask("Persistent parse task");
+        upload(taskId, "RESUME", new MockMultipartFile(
+                "file",
+                "resume.txt",
+                MediaType.TEXT_PLAIN_VALUE,
+                "Java backend developer with Spring Boot and Redis experience".getBytes(StandardCharsets.UTF_8)
+        ));
+        upload(taskId, "SOURCE_ZIP", new MockMultipartFile(
+                "file",
+                "source.zip",
+                "application/zip",
+                zipBytes("pom.xml", "<artifactId>demo</artifactId>")
+        ));
+
+        mockMvc.perform(post("/api/tasks/{taskId}/parse", taskId))
+                .andExpect(status().isOk());
+
+        Integer resumeProfileCount = jdbcTemplate.queryForObject(
+                "select count(*) from resume_profiles where task_id = ?",
+                Integer.class,
+                taskId
+        );
+        Integer sourcePackageCount = jdbcTemplate.queryForObject(
+                "select count(*) from source_packages where task_id = ?",
+                Integer.class,
+                taskId
+        );
+
+        assertThat(resumeProfileCount).isEqualTo(1);
+        assertThat(sourcePackageCount).isEqualTo(1);
+
+        String response = mockMvc.perform(get("/api/tasks/{taskId}/parse-result", taskId))
+                .andExpect(status().isOk())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+        JsonNode data = objectMapper.readTree(response).path("data");
+
+        assertThat(data.path("resume").path("rawText").asText()).contains("Spring Boot");
+        assertThat(data.path("sourcePackages").get(0).path("directoryEntries").get(0).asText()).isEqualTo("pom.xml");
+    }
+
+    private String createTask(String taskName) throws Exception {
+        String response = mockMvc.perform(post("/api/tasks")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "taskName": "%s",
+                                  "targetRole": "JAVA_BACKEND"
+                                }
+                                """.formatted(taskName)))
+                .andExpect(status().isOk())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+        return objectMapper.readTree(response).path("data").path("id").asText();
+    }
+
+    private void upload(String taskId, String fileType, MockMultipartFile file) throws Exception {
+        mockMvc.perform(multipart("/api/tasks/{taskId}/materials", taskId)
+                        .file(file)
+                        .param("fileType", fileType))
+                .andExpect(status().isOk());
+    }
+
+    private static byte[] zipBytes(String entryName, String content) throws Exception {
+        ByteArrayOutputStream output = new ByteArrayOutputStream();
+        try (ZipOutputStream zipOutput = new ZipOutputStream(output, StandardCharsets.UTF_8)) {
+            zipOutput.putNextEntry(new ZipEntry(entryName));
+            zipOutput.write(content.getBytes(StandardCharsets.UTF_8));
+            zipOutput.closeEntry();
+        }
+        return output.toByteArray();
+    }
+
+    private static void deleteRecursively(Path path) throws Exception {
+        if (!Files.exists(path)) {
+            return;
+        }
+        try (var stream = Files.walk(path)) {
+            for (Path current : stream.sorted((left, right) -> right.compareTo(left)).toList()) {
+                Files.deleteIfExists(current);
+            }
+        }
+    }
+}

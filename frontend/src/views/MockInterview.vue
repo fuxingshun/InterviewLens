@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ArrowLeft, Clock, MagicStick, Position, SwitchButton, User } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
+import MarkdownIt from 'markdown-it'
 import { generateAnswerDraft, generateNextQuestion } from '../api/mockInterview'
 import type { ConversationMessage } from '../types/mockInterview'
 import { formatInterviewTime } from '../utils/interviewPrototype'
@@ -22,6 +23,11 @@ const messagesEnd = ref<HTMLElement>()
 const messages = ref<Message[]>([])
 const generatingQuestion = ref(false)
 const generatingAnswer = ref(false)
+const markdown = new MarkdownIt({
+  html: false,
+  linkify: true,
+  breaks: true,
+})
 
 let timerId: number | undefined
 
@@ -52,7 +58,7 @@ async function loadOpeningQuestion() {
   if (!taskId.value) {
     messages.value.push({
       role: 'ai',
-      text: '你好！我是你的 AI 面试官。我们先从自我介绍开始吧？',
+      text: '你好！我是你的AI面试官。我已经阅读了你的简历，看起来你在前端开发方面有不错的经验。我们先从自我介绍开始吧？',
     })
     return
   }
@@ -125,6 +131,10 @@ function resolveRequestError(error: unknown, fallback: string) {
   }
   return fallback
 }
+
+function renderAiMessage(text: string) {
+  return markdown.render(text)
+}
 </script>
 
 <template>
@@ -163,7 +173,7 @@ function resolveRequestError(error: unknown, fallback: string) {
             </span>
             <span class="interviewer-copy">
               <strong>AI 面试官</strong>
-              <small>{{ position ? `正在面试：${position}` : '在线' }}</small>
+              <small>{{ position ? `正在面试: ${position}` : '在线' }}</small>
             </span>
           </div>
         </div>
@@ -183,7 +193,10 @@ function resolveRequestError(error: unknown, fallback: string) {
             </span>
             <div class="message-body">
               <small>{{ message.role === 'ai' ? 'AI 面试官' : '你' }}</small>
-              <p>{{ message.text }}</p>
+              <div v-if="message.role === 'ai'" class="message-bubble ai-bubble">
+                <div class="message-markdown" v-html="renderAiMessage(message.text)" />
+              </div>
+              <p v-else class="message-bubble">{{ message.text }}</p>
             </div>
           </div>
 
@@ -193,7 +206,11 @@ function resolveRequestError(error: unknown, fallback: string) {
             </span>
             <div class="message-body">
               <small>AI 面试官</small>
-              <p>正在结合你的材料生成下一问...</p>
+              <div class="message-bubble ai-bubble">
+                <div class="message-markdown">
+                  <p>正在结合你的材料生成下一问...</p>
+                </div>
+              </div>
             </div>
           </div>
 
@@ -211,7 +228,7 @@ function resolveRequestError(error: unknown, fallback: string) {
           <div class="composer-box">
             <textarea
               v-model="inputText"
-              placeholder="输入你的回答...（按 Enter 发送）"
+              placeholder="输入你的回答... (按 Enter 发送)"
               @keydown="handleAnswerKeydown"
             />
             <button type="button" :disabled="!inputText.trim() || generatingQuestion" @click="sendMessage()">
@@ -226,7 +243,11 @@ function resolveRequestError(error: unknown, fallback: string) {
 
 <style scoped>
 .interview-shell {
-  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100vh;
+  overflow: hidden;
   color: var(--figma-foreground);
   background: #ffffff;
 }
@@ -236,12 +257,13 @@ function resolveRequestError(error: unknown, fallback: string) {
   top: 0;
   z-index: 20;
   display: flex;
-  height: 60px;
+  height: 64px;
+  flex: 0 0 auto;
   align-items: center;
   justify-content: space-between;
-  border-bottom: 1px solid rgba(0, 0, 0, 0.08);
-  background: rgba(255, 255, 255, 0.94);
-  padding: 0 16px;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.05);
+  background: rgba(255, 255, 255, 0.8);
+  padding: 0 24px;
   backdrop-filter: blur(16px);
 }
 
@@ -297,31 +319,37 @@ function resolveRequestError(error: unknown, fallback: string) {
 }
 
 .interview-main {
-  min-height: calc(100vh - 60px);
-  background: linear-gradient(90deg, #f6f6f7 0, #f6f6f7 calc((100vw - 1152px) / 2), #ffffff calc((100vw - 1152px) / 2));
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  background: rgba(236, 236, 240, 0.1);
 }
 
 .conversation-panel {
   position: relative;
   display: flex;
-  width: min(100%, 1152px);
-  min-height: calc(100vh - 60px);
+  width: min(100%, 1400px);
+  height: 100%;
+  min-height: 0;
   margin: 0 auto;
   flex-direction: column;
-  border-right: 1px solid rgba(0, 0, 0, 0.08);
-  border-left: 1px solid rgba(0, 0, 0, 0.08);
+  border-right: 1px solid rgba(0, 0, 0, 0.05);
+  border-left: 1px solid rgba(0, 0, 0, 0.05);
   background: #ffffff;
+  box-shadow: 0 1px 2px rgba(3, 2, 19, 0.05);
 }
 
 .conversation-header {
   position: sticky;
-  top: 60px;
+  top: 0;
   z-index: 12;
   display: flex;
   min-height: 65px;
+  flex: 0 0 auto;
   align-items: center;
-  border-bottom: 1px solid rgba(0, 0, 0, 0.08);
-  background: rgba(255, 255, 255, 0.82);
+  border-bottom: 1px solid rgba(0, 0, 0, 0.05);
+  background: rgba(255, 255, 255, 0.75);
   padding: 12px 16px;
   backdrop-filter: blur(24px);
 }
@@ -404,10 +432,11 @@ function resolveRequestError(error: unknown, fallback: string) {
 .message-list {
   display: flex;
   flex: 1;
+  min-height: 0;
   flex-direction: column;
   gap: 24px;
   overflow-y: auto;
-  padding: 24px 24px 184px;
+  padding: 24px 24px 160px;
 }
 
 .message-row {
@@ -442,7 +471,7 @@ function resolveRequestError(error: unknown, fallback: string) {
 
 .message-body {
   display: flex;
-  max-width: min(80%, 836px);
+  max-width: min(90%, 1190px);
   flex-direction: column;
   gap: 4px;
 }
@@ -458,23 +487,67 @@ function resolveRequestError(error: unknown, fallback: string) {
   text-align: right;
 }
 
-.message-body p {
+.message-bubble {
   margin: 0;
   border: 1px solid var(--figma-border);
   border-radius: 16px 16px 16px 4px;
-  background: rgba(236, 236, 240, 0.48);
+  background: rgba(236, 236, 240, 0.3);
   color: var(--figma-foreground);
   font-size: 15px;
   line-height: 1.65;
-  padding: 13px 18px;
+  padding: 16px 20px;
 }
 
-.message-row.user .message-body p {
+.message-row.user .message-bubble {
   border-color: transparent;
   border-radius: 16px 16px 4px 16px;
   background: var(--figma-primary);
   color: var(--figma-primary-foreground);
   box-shadow: 0 10px 24px rgba(3, 2, 19, 0.16);
+}
+
+.message-markdown {
+  color: rgba(3, 2, 19, 0.9);
+}
+
+.message-markdown :deep(p) {
+  margin: 0 0 12px;
+}
+
+.message-markdown :deep(p:last-child),
+.message-markdown :deep(ul:last-child),
+.message-markdown :deep(ol:last-child) {
+  margin-bottom: 0;
+}
+
+.message-markdown :deep(h3) {
+  margin: 16px 0 8px;
+  color: var(--figma-foreground);
+  font-size: 18px;
+  font-weight: 800;
+  line-height: 1.4;
+}
+
+.message-markdown :deep(h3:first-child) {
+  margin-top: 0;
+}
+
+.message-markdown :deep(ul),
+.message-markdown :deep(ol) {
+  margin: 0 0 12px;
+  padding-left: 20px;
+}
+
+.message-markdown :deep(li) {
+  margin-bottom: 4px;
+}
+
+.message-markdown :deep(strong) {
+  font-weight: 800;
+}
+
+.message-markdown :deep(em) {
+  font-style: italic;
 }
 
 .chat-composer {
@@ -589,7 +662,7 @@ function resolveRequestError(error: unknown, fallback: string) {
 @media (max-width: 640px) {
   .app-header {
     height: auto;
-    min-height: 60px;
+    min-height: 64px;
     align-items: flex-start;
     flex-direction: column;
     gap: 10px;
@@ -602,7 +675,7 @@ function resolveRequestError(error: unknown, fallback: string) {
   }
 
   .conversation-header {
-    top: 105px;
+    top: 0;
   }
 
   .message-list {
@@ -610,7 +683,7 @@ function resolveRequestError(error: unknown, fallback: string) {
   }
 
   .message-body {
-    max-width: 85%;
+    max-width: 90%;
   }
 
   .chat-composer {

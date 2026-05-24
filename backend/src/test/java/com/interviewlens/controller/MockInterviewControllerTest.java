@@ -1,9 +1,12 @@
 package com.interviewlens.controller;
 
 import static org.hamcrest.Matchers.containsString;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.contains;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -16,6 +19,7 @@ import com.interviewlens.llm.LlmClient;
 import com.interviewlens.service.MaterialParseService;
 import java.time.Instant;
 import java.util.List;
+import org.mockito.ArgumentCaptor;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -63,6 +67,65 @@ class MockInterviewControllerTest {
     }
 
     @Test
+    void questionPromptGuidesResumeOrderAndFollowUpInsteadOfChecklistScanning() throws Exception {
+        String taskId = "task-1";
+        when(materialParseService.getParseResult(taskId)).thenReturn(parseResult(taskId));
+        when(llmClient.generate(anyString(), anyString())).thenReturn("你刚才提到 Redis 扣减库存，能展开说说并发一致性怎么保证吗？");
+
+        mockMvc.perform(post("/api/tasks/{taskId}/mock-interview/messages", taskId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "messages": [
+                                    {"role": "AI", "content": "请介绍一下秒杀系统。"},
+                                    {"role": "USER", "content": "我主要用了 Redis 做库存扣减。"}
+                                  ]
+                                }
+                                """))
+                .andExpect(status().isOk());
+
+        ArgumentCaptor<String> systemPrompt = ArgumentCaptor.forClass(String.class);
+        verify(llmClient).generate(systemPrompt.capture(), contains("Redis 做库存扣减"));
+
+        assertThat(systemPrompt.getValue())
+                .contains("按简历中的先后顺序推进")
+                .contains("优先基于候选人的上一轮回答继续追问")
+                .contains("每个核心主题通常追问 1 到 3 轮")
+                .contains("不要像清单一样把材料要点逐条扫完");
+    }
+
+    @Test
+    void repeatedQuestionRequestsIncludeUniqueGenerationContext() throws Exception {
+        String taskId = "task-1";
+        String requestBody = """
+                {
+                  "messages": []
+                }
+                """;
+        when(materialParseService.getParseResult(taskId)).thenReturn(parseResult(taskId));
+        when(llmClient.generate(anyString(), anyString()))
+                .thenReturn("请先介绍一下你在秒杀系统中的职责。")
+                .thenReturn("你在秒杀系统里遇到过哪些并发一致性问题？");
+
+        mockMvc.perform(post("/api/tasks/{taskId}/mock-interview/messages", taskId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(requestBody))
+                .andExpect(status().isOk());
+        mockMvc.perform(post("/api/tasks/{taskId}/mock-interview/messages", taskId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(requestBody))
+                .andExpect(status().isOk());
+
+        ArgumentCaptor<String> userPrompt = ArgumentCaptor.forClass(String.class);
+        verify(llmClient, times(2)).generate(anyString(), userPrompt.capture());
+
+        assertThat(userPrompt.getAllValues())
+                .hasSize(2)
+                .allSatisfy(prompt -> assertThat(prompt).contains("generationRequestId"));
+        assertThat(userPrompt.getAllValues().get(0)).isNotEqualTo(userPrompt.getAllValues().get(1));
+    }
+
+    @Test
     void generatesAnswerDraftFromParsedMaterialsAndCurrentQuestion() throws Exception {
         String taskId = "task-1";
         when(materialParseService.getParseResult(taskId)).thenReturn(parseResult(taskId));
@@ -84,6 +147,35 @@ class MockInterviewControllerTest {
                 .andExpect(jsonPath("$.data.content", containsString("四部分")));
 
         verify(llmClient).generate(contains("候选人作答教练"), contains("如何介绍秒杀系统"));
+    }
+
+    @Test
+    void answerPromptGuidesOralFrameworkForGeneralTechnicalQuestions() throws Exception {
+        String taskId = "task-1";
+        when(materialParseService.getParseResult(taskId)).thenReturn(parseResult(taskId));
+        when(llmClient.generate(anyString(), anyString())).thenReturn("我会先给出结论，再结合项目说明 Redis 缓存一致性的处理方式。");
+
+        mockMvc.perform(post("/api/tasks/{taskId}/mock-interview/answer-draft", taskId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "question": "你怎么理解 Redis 缓存一致性？",
+                                  "messages": [
+                                    {"role": "AI", "content": "你怎么理解 Redis 缓存一致性？"}
+                                  ]
+                                }
+                                """))
+                .andExpect(status().isOk());
+
+        ArgumentCaptor<String> systemPrompt = ArgumentCaptor.forClass(String.class);
+        verify(llmClient).generate(systemPrompt.capture(), contains("Redis 缓存一致性"));
+
+        assertThat(systemPrompt.getValue())
+                .contains("先给结论")
+                .contains("解释核心机制")
+                .contains("结合自己的项目或简历说用法")
+                .contains("补充坑点或边界")
+                .contains("像真实面试里可以直接说出口");
     }
 
     private static TaskParseResultResponse parseResult(String taskId) {

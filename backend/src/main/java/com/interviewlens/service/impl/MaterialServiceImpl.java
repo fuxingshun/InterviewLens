@@ -1,21 +1,21 @@
 package com.interviewlens.service.impl;
 
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.interviewlens.common.error.BusinessException;
 import com.interviewlens.entity.MaterialFile;
 import com.interviewlens.enums.FileType;
+import com.interviewlens.mapper.MaterialFileMapper;
 import com.interviewlens.service.FileStorageService;
 import com.interviewlens.service.InterviewTaskService;
 import com.interviewlens.service.MaterialService;
 import com.interviewlens.storage.StoredFile;
 import java.io.IOException;
-import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -30,14 +30,20 @@ public class MaterialServiceImpl implements MaterialService {
 
     private final InterviewTaskService interviewTaskService;
     private final FileStorageService fileStorageService;
-    private final Map<String, List<MaterialFile>> materialsByTaskId = new ConcurrentHashMap<>();
+    private final MaterialFileMapper materialFileMapper;
 
-    public MaterialServiceImpl(InterviewTaskService interviewTaskService, FileStorageService fileStorageService) {
+    public MaterialServiceImpl(
+            InterviewTaskService interviewTaskService,
+            FileStorageService fileStorageService,
+            MaterialFileMapper materialFileMapper
+    ) {
         this.interviewTaskService = interviewTaskService;
         this.fileStorageService = fileStorageService;
+        this.materialFileMapper = materialFileMapper;
     }
 
     @Override
+    @Transactional
     public MaterialFile uploadMaterial(String taskId, FileType fileType, MultipartFile file) throws IOException {
         interviewTaskService.getTask(taskId);
         validateFile(fileType, file);
@@ -54,7 +60,7 @@ public class MaterialServiceImpl implements MaterialService {
                 storedFile.checksum()
         );
 
-        materialsByTaskId.computeIfAbsent(taskId, ignored -> new ArrayList<>()).add(materialFile);
+        materialFileMapper.insert(materialFile);
         interviewTaskService.markUploaded(taskId);
         return materialFile;
     }
@@ -62,7 +68,9 @@ public class MaterialServiceImpl implements MaterialService {
     @Override
     public List<MaterialFile> listMaterials(String taskId) {
         interviewTaskService.getTask(taskId);
-        return materialsByTaskId.getOrDefault(taskId, List.of()).stream()
+        return materialFileMapper.selectList(new LambdaQueryWrapper<MaterialFile>()
+                        .eq(MaterialFile::getTaskId, taskId))
+                .stream()
                 .sorted(Comparator.comparing(MaterialFile::getCreatedAt))
                 .toList();
     }

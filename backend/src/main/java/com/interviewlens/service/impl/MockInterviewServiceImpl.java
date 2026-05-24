@@ -11,7 +11,9 @@ import com.interviewlens.llm.LlmClient;
 import com.interviewlens.service.MaterialParseService;
 import com.interviewlens.service.MockInterviewService;
 import com.interviewlens.service.PromptTemplateService;
+import java.time.Instant;
 import java.util.List;
+import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
@@ -47,8 +49,18 @@ public class MockInterviewServiceImpl implements MockInterviewService {
                 # 历史对话
                 %s
 
+                # 本次生成上下文
+                generationRequestId: %s
+                generatedAt: %s
+                要求：这是一次新的面试题生成请求。即使候选人材料和历史对话与上次相同，也不要复用上一次的开场题或下一题。
+
                 请生成下一句面试官提问。
-                """.formatted(buildMaterialContext(parseResult), buildConversationContext(request.messages()));
+                """.formatted(
+                buildMaterialContext(parseResult),
+                buildConversationContext(request.messages()),
+                UUID.randomUUID(),
+                Instant.now()
+        );
         String content = llmClient.generate(promptTemplateService.load(QUESTION_PROMPT), userPrompt);
         return new ConversationMessageResponse("AI", content);
     }
