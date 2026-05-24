@@ -43,6 +43,12 @@ const router = createRouter({
           meta: { title: '题目详情' },
         },
         {
+          path: 'report',
+          name: 'report',
+          component: () => import('../views/Report.vue'),
+          meta: { title: '面试报告' },
+        },
+        {
           path: ':pathMatch(.*)*',
           redirect: { name: 'upload' },
         },

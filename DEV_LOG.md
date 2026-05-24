@@ -1,5 +1,69 @@
 # DEV_LOG
 
+## 2026-05-24 - 完成结束后统一评分和面试报告
+
+### 背景
+
+TODO 中 P0 的“评分和报告”要求补齐文本 1v1 模拟面试的最后闭环。此前 `mock_sessions` / `answer_records` 已经能持久化会话、问题、用户回答和 AI 追问，但评分字段保留为空，`interview_reports` 表也尚未有真实业务写入。根据本次确认，评分和报告不在每轮回答后生成，而是在用户点击“结束面试”后统一生成。
+
+### 本次改动
+
+- 新增固定评分维度：完整度、技术准确性、项目一致性、表达结构、业务理解、深度、JD 匹配度。
+- 新增 `ScoringService`，在面试结束后批量读取本场 `answer_records`，调用独立 prompt `interview-score-system.md` 生成结构化评分 JSON。
+- 新增 `ReportService`，负责：
+  - 校验会话必须已结束。
+  - 统一生成整场评分。
+  - 将每轮 `score_total`、`score_json`、`improvement_advice`、`better_answer` 回填到 `answer_records`。
+  - 调用独立 prompt `report-generate-system.md` 生成复盘报告正文。
+  - 将总体评分、维度评分、高风险问题、短板总结、复习计划和 Markdown 报告写入 `interview_reports`。
+- 新增报告接口：
+  - `POST /api/mock-sessions/{sessionId}/report/generate`
+  - `GET /api/mock-sessions/{sessionId}/report`
+- 前端新增 `Report.vue` 报告页，展示总体评分、7 个能力维度、高风险问题、低分回答复盘、可复述优化回答和完整 Markdown 报告。
+- `MockInterview.vue` 的“结束面试”流程改为：先结束会话，再统一生成报告，成功后跳转报告页。
+- 保持每轮提交回答接口职责不变：提交回答时仍只保存回答并生成下一问/追问，不实时评分。
+
+### 验证
+
+```bash
+mvn -Dtest=ReportControllerTest test
+mvn test
+npm run build
+```
+
+结果：报告控制器 2 个测试通过；后端完整测试 41 个通过；前端构建通过。前端构建仍有既有的 `@vueuse/core` Rolldown pure annotation 警告和 chunk size 警告，未影响产物生成。
+
+### 补充修复
+
+- 修复真实模型返回非标准评分 JSON 时报告生成失败的问题；评分 JSON 两次解析或校验失败后，服务端会生成保守兜底评分，继续回填 `answer_records` 并生成面试报告。
+- 报告正文 JSON 两次解析失败时，也会生成兜底 Markdown 报告，避免用户点击“结束面试”后流程中断。
+- 启动中的本地 8080 后端需要重启后才能加载新增报告接口和兜底逻辑；本次已重启本地后端服务。
+
+补充验证：
+
+```bash
+mvn -Dtest=ReportControllerTest test
+mvn test
+npm run build
+```
+
+结果：报告控制器 3 个测试通过；后端完整测试 42 个通过；前端构建通过。前端构建仍有既有的 `@vueuse/core` Rolldown pure annotation 警告和 chunk size 警告，未影响产物生成。
+
+### 补充找回入口
+
+- 修复离开报告页后无法从首页找回已生成报告的问题。
+- `GET /api/tasks` 和 `GET /api/tasks/{taskId}` 的任务响应新增最近报告摘要：`latestReportId`、`latestReportSessionId`、`latestReportScore`、`latestReportCreatedAt`。
+- 首页“最近的面试准备”在任务已有报告时显示“报告”按钮，点击后直接进入既有报告页，不新增历史记录页面，也不改变报告生成流程。
+
+补充验证：
+
+```bash
+mvn -Dtest=PersistenceIntegrationTest#listsRecentTasksForHomeEntry test
+npm run build
+```
+
+结果：最近任务接口回归测试通过；前端构建通过。前端构建仍有既有的 `@vueuse/core` Rolldown pure annotation 警告和 chunk size 警告，未影响产物生成。
+
 ## 2026-05-24 - 完成文本 1v1 模拟面试会话持久化
 
 ### 背景

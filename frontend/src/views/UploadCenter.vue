@@ -154,6 +154,17 @@ async function openMockInterview(task: InterviewTask) {
   await router.push({ name: 'mock-interview', query: { taskId: task.id, position: task.taskName } })
 }
 
+async function openReport(task: InterviewTask) {
+  if (!task.latestReportSessionId) return
+  await router.push({
+    name: 'report',
+    query: {
+      taskId: task.id,
+      sessionId: task.latestReportSessionId,
+    },
+  })
+}
+
 function statusText(status: TaskStatus) {
   const labels: Record<TaskStatus, string> = {
     CREATED: '已创建',
@@ -386,6 +397,14 @@ function resolveUploadError(error: unknown) {
                 <button type="button" @click="openQuestionBank(task)">题库</button>
                 <button type="button" @click="openParseResult(task)">解析结果</button>
                 <button type="button" @click="openMockInterview(task)">模拟面试</button>
+                <button
+                  v-if="task.latestReportSessionId"
+                  class="report-action"
+                  type="button"
+                  @click="openReport(task)"
+                >
+                  报告<span v-if="task.latestReportScore"> {{ task.latestReportScore }}</span>
+                </button>
               </div>
             </article>
           </div>
@@ -634,6 +653,17 @@ function resolveUploadError(error: unknown) {
 
 .recent-actions button {
   padding: 7px 12px;
+}
+
+.recent-actions .report-action {
+  border-color: rgba(15, 118, 110, 0.32);
+  background: rgba(15, 118, 110, 0.08);
+  color: #0f766e;
+}
+
+.recent-actions .report-action:hover {
+  border-color: #0f766e;
+  background: rgba(15, 118, 110, 0.12);
 }
 
 .recent-actions button:hover,

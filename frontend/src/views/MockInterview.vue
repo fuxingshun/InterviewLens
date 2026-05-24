@@ -12,6 +12,7 @@ import {
   getMockSession,
   submitMockAnswer,
 } from '../api/mockInterview'
+import { generateMockSessionReport } from '../api/report'
 import type { ConversationMessage, MockSessionResponse } from '../types/mockInterview'
 import { formatInterviewTime } from '../utils/interviewPrototype'
 
@@ -30,6 +31,7 @@ const messagesEnd = ref<HTMLElement>()
 const messages = ref<Message[]>([])
 const generatingQuestion = ref(false)
 const generatingAnswer = ref(false)
+const finalizingReport = ref(false)
 const activeTaskId = ref('')
 const activeSessionId = ref('')
 const markdown = new MarkdownIt({
@@ -124,7 +126,7 @@ async function restoreSession(sessionId: string) {
 
 async function sendMessage(text = inputText.value) {
   const answer = text.trim()
-  if (!answer || generatingQuestion.value) return
+  if (!answer || generatingQuestion.value || finalizingReport.value) return
 
   messages.value.push({ role: 'user', text: answer })
   inputText.value = ''
@@ -190,9 +192,21 @@ async function goHome() {
 async function finishInterview() {
   if (activeSessionId.value) {
     try {
-      await endMockSession(activeSessionId.value)
+      finalizingReport.value = true
+      const session = await endMockSession(activeSessionId.value)
+      await generateMockSessionReport(activeSessionId.value)
+      await router.push({
+        name: 'report',
+        query: {
+          taskId: session.taskId,
+          sessionId: activeSessionId.value,
+        },
+      })
+      return
     } catch (error) {
-      ElMessage.error(resolveRequestError(error, '结束面试失败'))
+      ElMessage.error(resolveRequestError(error, '面试报告生成失败'))
+    } finally {
+      finalizingReport.value = false
     }
   }
   await goHome()
@@ -244,9 +258,9 @@ function renderAiMessage(text: string) {
           <el-icon><Clock /></el-icon>
           {{ formattedTime }}
         </div>
-        <button class="end-button" type="button" @click="finishInterview">
+        <button class="end-button" type="button" :disabled="finalizingReport" @click="finishInterview">
           <el-icon><SwitchButton /></el-icon>
-          结束面试
+          {{ finalizingReport ? '生成报告中...' : '结束面试' }}
         </button>
       </div>
     </header>
@@ -306,12 +320,26 @@ function renderAiMessage(text: string) {
             </div>
           </div>
 
+          <div v-if="finalizingReport" class="message-row">
+            <span class="message-avatar">
+              <el-icon><MagicStick /></el-icon>
+            </span>
+            <div class="message-body">
+              <small>AI 面试官</small>
+              <div class="message-bubble ai-bubble">
+                <div class="message-markdown">
+                  <p>正在统一评分并生成面试复盘报告...</p>
+                </div>
+              </div>
+            </div>
+          </div>
+
           <span ref="messagesEnd" />
         </div>
 
         <div class="chat-composer">
           <div class="composer-tools">
-            <button type="button" :disabled="generatingAnswer || generatingQuestion" @click="autoGenerateAnswer">
+            <button type="button" :disabled="generatingAnswer || generatingQuestion || finalizingReport" @click="autoGenerateAnswer">
               <el-icon><MagicStick /></el-icon>
               {{ generatingAnswer ? '正在生成...' : '不知道怎么回答？自动生成' }}
             </button>
@@ -323,7 +351,7 @@ function renderAiMessage(text: string) {
               placeholder="输入你的回答... (按 Enter 发送)"
               @keydown="handleAnswerKeydown"
             />
-            <button type="button" :disabled="!inputText.trim() || generatingQuestion" @click="sendMessage()">
+            <button type="button" :disabled="!inputText.trim() || generatingQuestion || finalizingReport" @click="sendMessage()">
               <el-icon><Position /></el-icon>
             </button>
           </div>
@@ -408,6 +436,11 @@ function renderAiMessage(text: string) {
 
 .end-button:hover {
   background: rgba(212, 24, 61, 0.08);
+}
+
+.end-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.58;
 }
 
 .interview-main {

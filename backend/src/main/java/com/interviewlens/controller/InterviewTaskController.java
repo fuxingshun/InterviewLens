@@ -4,6 +4,7 @@ import com.interviewlens.common.api.ApiResponse;
 import com.interviewlens.dto.request.CreateTaskRequest;
 import com.interviewlens.dto.response.InterviewTaskResponse;
 import com.interviewlens.service.InterviewTaskService;
+import com.interviewlens.service.ReportService;
 import jakarta.validation.Valid;
 import java.util.List;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -19,9 +20,11 @@ import org.springframework.web.bind.annotation.RestController;
 public class InterviewTaskController {
 
     private final InterviewTaskService interviewTaskService;
+    private final ReportService reportService;
 
-    public InterviewTaskController(InterviewTaskService interviewTaskService) {
+    public InterviewTaskController(InterviewTaskService interviewTaskService, ReportService reportService) {
         this.interviewTaskService = interviewTaskService;
+        this.reportService = reportService;
     }
 
     @PostMapping
@@ -34,12 +37,15 @@ public class InterviewTaskController {
             @RequestParam(defaultValue = "10") int limit
     ) {
         return ApiResponse.ok(interviewTaskService.listRecentTasks(limit).stream()
-                .map(InterviewTaskResponse::from)
+                .map(task -> InterviewTaskResponse.from(task, reportService.findLatestReportByTaskId(task.getId())))
                 .toList());
     }
 
     @GetMapping("/{taskId}")
     public ApiResponse<InterviewTaskResponse> getTask(@PathVariable String taskId) {
-        return ApiResponse.ok(InterviewTaskResponse.from(interviewTaskService.getTask(taskId)));
+        return ApiResponse.ok(InterviewTaskResponse.from(
+                interviewTaskService.getTask(taskId),
+                reportService.findLatestReportByTaskId(taskId)
+        ));
     }
 }

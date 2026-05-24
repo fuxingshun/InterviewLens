@@ -8,6 +8,10 @@ export interface InterviewTask {
   status: TaskStatus
   progress: number
   errorMessage?: string | null
+  latestReportId?: string | null
+  latestReportSessionId?: string | null
+  latestReportScore?: number | null
+  latestReportCreatedAt?: string | null
   createdAt: string
   updatedAt: string
 }

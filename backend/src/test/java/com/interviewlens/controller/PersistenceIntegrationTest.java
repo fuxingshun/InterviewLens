@@ -14,6 +14,8 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.time.Instant;
+import java.sql.Timestamp;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 import org.junit.jupiter.api.BeforeEach;
@@ -79,6 +81,7 @@ class PersistenceIntegrationTest {
         String olderTaskId = createTask("Older home task");
         Thread.sleep(5);
         String newerTaskId = createTask("Newer home task");
+        insertCompletedReport(newerTaskId, "latest-session", "latest-report", 82);
 
         String response = mockMvc.perform(get("/api/tasks")
                         .param("limit", "10"))
@@ -91,6 +94,9 @@ class PersistenceIntegrationTest {
         assertThat(data).anySatisfy(task -> assertThat(task.path("id").asText()).isEqualTo(newerTaskId));
         assertThat(data).anySatisfy(task -> assertThat(task.path("id").asText()).isEqualTo(olderTaskId));
         assertThat(data.get(0).path("taskName").asText()).isEqualTo("Newer home task");
+        assertThat(data.get(0).path("latestReportId").asText()).isEqualTo("latest-report");
+        assertThat(data.get(0).path("latestReportSessionId").asText()).isEqualTo("latest-session");
+        assertThat(data.get(0).path("latestReportScore").asInt()).isEqualTo(82);
     }
 
     @Test
@@ -192,6 +198,40 @@ class PersistenceIntegrationTest {
                         .file(file)
                         .param("fileType", fileType))
                 .andExpect(status().isOk());
+    }
+
+    private void insertCompletedReport(String taskId, String sessionId, String reportId, int score) {
+        Timestamp now = Timestamp.from(Instant.parse("2026-05-24T10:00:00Z"));
+        jdbcTemplate.update("""
+                        insert into mock_sessions(id, task_id, user_id, status, current_question_id, started_at, ended_at)
+                        values (?, ?, null, 'COMPLETED', null, ?, ?)
+                        """,
+                sessionId,
+                taskId,
+                now,
+                now
+        );
+        jdbcTemplate.update("""
+                        insert into interview_reports(
+                            id,
+                            task_id,
+                            session_id,
+                            overall_score,
+                            dimension_scores_json,
+                            high_risk_questions_json,
+                            weakness_summary,
+                            review_plan,
+                            report_markdown,
+                            created_at
+                        )
+                        values (?, ?, ?, ?, '[]', '[]', 'weakness', 'plan', '# report', ?)
+                        """,
+                reportId,
+                taskId,
+                sessionId,
+                score,
+                now
+        );
     }
 
     private static byte[] zipBytes(String entryName, String content) throws Exception {
