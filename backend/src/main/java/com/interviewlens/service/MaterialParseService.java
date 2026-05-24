@@ -1,11 +1,13 @@
 package com.interviewlens.service;
 
 import com.interviewlens.dto.response.TaskParseResultResponse;
-import java.io.IOException;
+import com.interviewlens.dto.response.TaskProgressResponse;
 
 public interface MaterialParseService {
 
-    TaskParseResultResponse parseTask(String taskId) throws IOException;
+    TaskProgressResponse startParseTask(String taskId);
+
+    TaskProgressResponse getParseProgress(String taskId);
 
     TaskParseResultResponse getParseResult(String taskId);
 }

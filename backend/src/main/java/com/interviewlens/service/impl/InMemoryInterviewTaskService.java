@@ -5,6 +5,7 @@ import com.interviewlens.dto.request.CreateTaskRequest;
 import com.interviewlens.entity.InterviewTask;
 import com.interviewlens.enums.TaskStatus;
 import com.interviewlens.service.InterviewTaskService;
+import java.time.Instant;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -32,28 +33,32 @@ public class InMemoryInterviewTaskService implements InterviewTaskService {
 
     @Override
     public void markUploaded(String taskId) {
-        InterviewTask task = getTask(taskId);
-        task.setStatus(TaskStatus.UPLOADED);
-        task.setProgress(10);
+        updateStatus(taskId, TaskStatus.UPLOADED, 10, null);
     }
 
     @Override
     public void markParsing(String taskId) {
-        InterviewTask task = getTask(taskId);
-        task.setStatus(TaskStatus.PARSING);
-        task.setProgress(30);
+        updateStatus(taskId, TaskStatus.PARSING, 30, null);
     }
 
     @Override
     public void markReady(String taskId) {
-        InterviewTask task = getTask(taskId);
-        task.setStatus(TaskStatus.READY);
-        task.setProgress(100);
+        updateStatus(taskId, TaskStatus.READY, 100, null);
     }
 
     @Override
     public void markFailed(String taskId) {
+        updateStatus(taskId, TaskStatus.FAILED, null, null);
+    }
+
+    @Override
+    public void updateStatus(String taskId, TaskStatus status, Integer progress, String errorMessage) {
         InterviewTask task = getTask(taskId);
-        task.setStatus(TaskStatus.FAILED);
+        task.setStatus(status);
+        if (progress != null) {
+            task.setProgress(progress);
+        }
+        task.setErrorMessage(errorMessage);
+        task.setUpdatedAt(Instant.now());
     }
 }

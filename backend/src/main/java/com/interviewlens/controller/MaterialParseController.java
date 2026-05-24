@@ -2,8 +2,8 @@ package com.interviewlens.controller;
 
 import com.interviewlens.common.api.ApiResponse;
 import com.interviewlens.dto.response.TaskParseResultResponse;
+import com.interviewlens.dto.response.TaskProgressResponse;
 import com.interviewlens.service.MaterialParseService;
-import java.io.IOException;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -21,8 +21,13 @@ public class MaterialParseController {
     }
 
     @PostMapping("/parse")
-    public ApiResponse<TaskParseResultResponse> parseTask(@PathVariable String taskId) throws IOException {
-        return ApiResponse.ok(materialParseService.parseTask(taskId));
+    public ApiResponse<TaskProgressResponse> parseTask(@PathVariable String taskId) {
+        return ApiResponse.ok(materialParseService.startParseTask(taskId));
+    }
+
+    @GetMapping("/parse-progress")
+    public ApiResponse<TaskProgressResponse> getParseProgress(@PathVariable String taskId) {
+        return ApiResponse.ok(materialParseService.getParseProgress(taskId));
     }
 
     @GetMapping("/parse-result")

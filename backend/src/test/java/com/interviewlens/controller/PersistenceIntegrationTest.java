@@ -1,6 +1,7 @@
 package com.interviewlens.controller;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -12,6 +13,7 @@ import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 import org.junit.jupiter.api.BeforeEach;
@@ -102,6 +104,17 @@ class PersistenceIntegrationTest {
 
         mockMvc.perform(post("/api/tasks/{taskId}/parse", taskId))
                 .andExpect(status().isOk());
+
+        await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> {
+            Integer readyTaskCount = jdbcTemplate.queryForObject(
+                    "select count(*) from interview_tasks where id = ? and status = ? and progress = ?",
+                    Integer.class,
+                    taskId,
+                    "READY",
+                    100
+            );
+            assertThat(readyTaskCount).isEqualTo(1);
+        });
 
         Integer resumeProfileCount = jdbcTemplate.queryForObject(
                 "select count(*) from resume_profiles where task_id = ?",

@@ -1,5 +1,62 @@
 # DEV_LOG
 
+## 2026-05-24 - 完成材料异步解析和任务进度
+
+### 背景
+
+TODO 中 P0 的“材料解析和任务状态”要求把现有同步解析改造成可观察的长任务，并补齐 JD 文本进入后端材料体系的问题。此前 `POST /api/tasks/{taskId}/parse` 会阻塞到解析完成后直接返回解析结果，前端上传后也直接等待解析完成再进入 mock 面试页；`UploadCenter.vue` 虽然有 JD 文本框，但没有提交给后端。
+
+### 本次改动
+
+- 将 `POST /api/tasks/{taskId}/parse` 改为启动后台解析任务，立即返回 `TaskProgressResponse`。
+- 新增 `GET /api/tasks/{taskId}/parse-progress`，用于前端轮询解析状态、阶段、进度和错误信息。
+- 新增 `TaskProgressService`，优先通过 Redis 保存短期任务进度，并在 Redis 不可用时回退到本地内存快照；MySQL 继续保存任务最终状态和进度。
+- 新增 `MaterialParseWorker` 承载后台解析流程，按阶段更新进度：开始解析、简历解析、源码摘要、JD 解析、完成或失败。
+- 新增 `POST /api/tasks/{taskId}/materials/jd-text`，将前端粘贴的 JD 文本保存为 `JD` 类型材料，并在解析时写入 `jd_profiles`。
+- `TaskParseResultResponse` 增加 `jd` 字段，解析结果中可返回 JD 原文和摘要；mock 面试 prompt 的候选人材料上下文会包含 JD。
+- 前端上传流程改为提交 JD 文本后启动异步解析，并跳转到新增 `ParseProgress.vue`。
+- 新增解析进度/预览页，支持查看任务进度、上传材料、简历文本、源码摘要、JD 摘要和风险提示；解析失败时提供重试入口。
+
+### 验证
+
+- 先新增并运行红灯测试，确认当前实现缺少异步进度和 JD 文本接口：
+
+```bash
+mvn "-Dtest=MaterialParseControllerTest#startsParseAsAsyncTaskAndExposesProgress,MaterialParseControllerTest#acceptsJdTextAndIncludesItInParseResult" test
+```
+
+结果：2 个测试失败，失败点分别是 `/parse` 没有返回 `data.status`，以及 `/materials/jd-text` 不存在。
+
+- 完成后运行定向测试：
+
+```bash
+mvn "-Dtest=MaterialParseControllerTest#startsParseAsAsyncTaskAndExposesProgress,MaterialParseControllerTest#acceptsJdTextAndIncludesItInParseResult" test
+```
+
+结果：2 个测试通过。
+
+- 运行完整后端测试：
+
+```bash
+mvn test
+```
+
+结果：后端测试 20 个通过，0 失败，0 错误。
+
+- 运行前端构建：
+
+```bash
+npm run build
+```
+
+结果：构建通过；仍有依赖包 `@vueuse/core` 的 Rolldown pure annotation 警告和 chunk size 警告，未影响产物生成。
+
+### 后续注意
+
+- 本次采用 REST 轮询进度接口，没有实现 SSE。SSE 可在后续流式答案/报告生成时统一设计。
+- Redis 进度写入在本地测试环境没有 Redis 时会回退到进程内快照；生产环境仍应部署 Redis，以满足短期任务状态跨请求保存。
+- JD 解析当前是文本抽取和摘要截断，没有做 LLM 结构化岗位能力抽取；后续题库生成时可基于 `jd_profiles.structured_json` 继续增强。
+
 ## 2026-05-24 - 按简历顺序推进模拟提问
 
 ### 背景

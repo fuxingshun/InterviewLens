@@ -1,5 +1,5 @@
 import { request } from './request'
-import type { TaskParseResult } from '../types/parse'
+import type { TaskParseResult, TaskProgress } from '../types/parse'
 
 interface ApiResponse<T> {
   success: boolean
@@ -8,9 +8,14 @@ interface ApiResponse<T> {
 }
 
 export async function parseTask(taskId: string) {
-  const response = await request.post<ApiResponse<TaskParseResult>>(`/tasks/${taskId}/parse`, undefined, {
+  const response = await request.post<ApiResponse<TaskProgress>>(`/tasks/${taskId}/parse`, undefined, {
     timeout: 120000,
   })
+  return response.data.data
+}
+
+export async function getParseProgress(taskId: string) {
+  const response = await request.get<ApiResponse<TaskProgress>>(`/tasks/${taskId}/parse-progress`)
   return response.data.data
 }
 

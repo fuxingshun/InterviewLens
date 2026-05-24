@@ -21,6 +21,12 @@ const router = createRouter({
           meta: { title: '模拟面试' },
         },
         {
+          path: 'parse-progress',
+          name: 'parse-progress',
+          component: () => import('../views/ParseProgress.vue'),
+          meta: { title: '解析进度' },
+        },
+        {
           path: ':pathMatch(.*)*',
           redirect: { name: 'upload' },
         },

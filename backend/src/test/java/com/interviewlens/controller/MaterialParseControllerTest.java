@@ -2,6 +2,7 @@ package com.interviewlens.controller;
 
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.hasItem;
+import static org.awaitility.Awaitility.await;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -15,6 +16,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 import org.junit.jupiter.api.BeforeEach;
@@ -44,6 +46,61 @@ class MaterialParseControllerTest {
     }
 
     @Test
+    void startsParseAsAsyncTaskAndExposesProgress() throws Exception {
+        String taskId = createTask();
+        upload(taskId, "RESUME", new MockMultipartFile(
+                "file",
+                "resume.txt",
+                MediaType.TEXT_PLAIN_VALUE,
+                "Java backend developer with Redis and Spring Boot experience".getBytes(StandardCharsets.UTF_8)
+        ));
+
+        mockMvc.perform(post("/api/tasks/{taskId}/parse", taskId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(true))
+                .andExpect(jsonPath("$.data.taskId").value(taskId))
+                .andExpect(jsonPath("$.data.status").value("PARSING"));
+
+        await().atMost(Duration.ofSeconds(5)).untilAsserted(() ->
+                mockMvc.perform(get("/api/tasks/{taskId}/parse-progress", taskId))
+                        .andExpect(status().isOk())
+                        .andExpect(jsonPath("$.data.status").value("READY"))
+                        .andExpect(jsonPath("$.data.progress").value(100))
+        );
+    }
+
+    @Test
+    void acceptsJdTextAndIncludesItInParseResult() throws Exception {
+        String taskId = createTask();
+        upload(taskId, "RESUME", new MockMultipartFile(
+                "file",
+                "resume.txt",
+                MediaType.TEXT_PLAIN_VALUE,
+                "Java backend developer with Redis and Spring Boot experience".getBytes(StandardCharsets.UTF_8)
+        ));
+
+        mockMvc.perform(post("/api/tasks/{taskId}/materials/jd-text", taskId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "jdText": "负责 Spring Boot 服务开发，要求熟悉 Redis 缓存和接口限流。"
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.fileType").value("JD"))
+                .andExpect(jsonPath("$.data.originalName").value("jd-text.txt"));
+
+        mockMvc.perform(post("/api/tasks/{taskId}/parse", taskId))
+                .andExpect(status().isOk());
+
+        await().atMost(Duration.ofSeconds(5)).untilAsserted(() ->
+                mockMvc.perform(get("/api/tasks/{taskId}/parse-result", taskId))
+                        .andExpect(status().isOk())
+                        .andExpect(jsonPath("$.data.jd.rawText", containsString("Redis 缓存")))
+        );
+    }
+
+    @Test
     void parsesUploadedResumeAndSourcePackage() throws Exception {
         String taskId = createTask();
         upload(taskId, "RESUME", new MockMultipartFile(
@@ -68,6 +125,23 @@ class MaterialParseControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.success").value(true))
                 .andExpect(jsonPath("$.data.taskId").value(taskId))
+                .andExpect(jsonPath("$.data.status").value("PARSING"));
+
+        await().atMost(Duration.ofSeconds(5)).untilAsserted(() ->
+                mockMvc.perform(get("/api/tasks/{taskId}/parse-result", taskId))
+                        .andExpect(status().isOk())
+                        .andExpect(jsonPath("$.success").value(true))
+                        .andExpect(jsonPath("$.data.taskId").value(taskId))
+                        .andExpect(jsonPath("$.data.resume.rawText", containsString("Redis")))
+                        .andExpect(jsonPath("$.data.sourcePackages[0].projectName").value("source"))
+                        .andExpect(jsonPath("$.data.sourcePackages[0].includedFileCount").value(2))
+                        .andExpect(jsonPath("$.data.sourcePackages[0].skippedFileCount").value(2))
+                        .andExpect(jsonPath("$.data.sourcePackages[0].directoryEntries", hasItem("pom.xml")))
+                        .andExpect(jsonPath("$.data.sourcePackages[0].riskItems", hasItem("Sensitive file skipped: .env")))
+        );
+
+        mockMvc.perform(get("/api/tasks/{taskId}/parse-result", taskId))
+                .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.resume.rawText", containsString("Redis")))
                 .andExpect(jsonPath("$.data.sourcePackages[0].projectName").value("source"))
                 .andExpect(jsonPath("$.data.sourcePackages[0].includedFileCount").value(2))
@@ -97,9 +171,15 @@ class MaterialParseControllerTest {
         ));
 
         mockMvc.perform(post("/api/tasks/{taskId}/parse", taskId))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.success").value(false))
-                .andExpect(jsonPath("$.message", containsString("Unsafe zip entry")));
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.status").value("PARSING"));
+
+        await().atMost(Duration.ofSeconds(5)).untilAsserted(() ->
+                mockMvc.perform(get("/api/tasks/{taskId}/parse-progress", taskId))
+                        .andExpect(status().isOk())
+                        .andExpect(jsonPath("$.data.status").value("FAILED"))
+                        .andExpect(jsonPath("$.data.errorMessage", containsString("Unsafe zip entry")))
+        );
     }
 
     private String createTask() throws Exception {

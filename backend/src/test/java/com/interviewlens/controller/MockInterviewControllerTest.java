@@ -115,6 +115,7 @@ class MockInterviewControllerTest {
                                 Java, Spring Boot, Redis
                                 """
                 ),
+                null,
                 List.of(),
                 Instant.now()
         ));
@@ -230,6 +231,7 @@ class MockInterviewControllerTest {
                         "resume-1",
                         "候选人有 Java 后端经验，做过 Spring Boot Redis 秒杀系统，负责库存扣减、接口限流和性能优化。"
                 ),
+                null,
                 List.of(new SourcePackageParseResponse(
                         "source-1",
                         "flash-sale",

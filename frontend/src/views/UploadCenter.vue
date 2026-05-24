@@ -16,7 +16,7 @@ import {
   User,
 } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
-import { uploadMaterial } from '../api/material'
+import { uploadJdText, uploadMaterial } from '../api/material'
 import { parseTask } from '../api/parse'
 import { createTask } from '../api/task'
 import { useTaskStore } from '../stores/taskStore'
@@ -90,7 +90,6 @@ async function startMockInterview() {
 
   try {
     isSubmitting.value = true
-    const analyzingStartedAt = Date.now()
     const task = await createTask({
       taskName: buildTaskName(),
       targetRole: inferTargetRole(jobPosition.value),
@@ -100,12 +99,14 @@ async function startMockInterview() {
     if (codeFile.value) {
       await uploadMaterial(task.id, 'SOURCE_ZIP', codeFile.value)
     }
+    if (jdText.value.trim()) {
+      await uploadJdText(task.id, jdText.value.trim())
+    }
 
     await parseTask(task.id)
-    await waitForMinimumAnalyzingTime(analyzingStartedAt)
     taskStore.setCurrentTask(task.id)
     await router.push({
-      name: 'mock-interview',
+      name: 'parse-progress',
       query: {
         taskId: task.id,
         position: jobPosition.value.trim() || undefined,
@@ -116,15 +117,6 @@ async function startMockInterview() {
   } finally {
     isSubmitting.value = false
   }
-}
-
-function waitForMinimumAnalyzingTime(startedAt: number) {
-  const minimumDuration = 2500
-  const remaining = minimumDuration - (Date.now() - startedAt)
-  if (remaining <= 0) {
-    return Promise.resolve()
-  }
-  return new Promise((resolve) => window.setTimeout(resolve, remaining))
 }
 
 function buildTaskName() {

@@ -100,6 +100,11 @@ public class MockInterviewServiceImpl implements MockInterviewService {
         StringBuilder builder = new StringBuilder();
         builder.append("任务ID: ").append(parseResult.taskId()).append('\n');
         builder.append("简历文本:\n").append(limit(parseResult.resume().rawText(), MAX_RESUME_CONTEXT_CHARS)).append("\n\n");
+        if (parseResult.jd() != null && StringUtils.hasText(parseResult.jd().rawText())) {
+            builder.append("目标岗位 JD:\n")
+                    .append(limit(parseResult.jd().rawText(), 3000))
+                    .append("\n\n");
+        }
         builder.append("源码包摘要:\n");
         for (SourcePackageParseResponse sourcePackage : parseResult.sourcePackages()) {
             builder.append("- 项目名: ").append(sourcePackage.projectName()).append('\n');

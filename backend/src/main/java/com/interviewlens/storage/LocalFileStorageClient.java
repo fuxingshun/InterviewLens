@@ -5,6 +5,7 @@ import com.interviewlens.config.StorageProperties;
 import com.interviewlens.service.FileStorageService;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.DigestInputStream;
@@ -47,6 +48,28 @@ public class LocalFileStorageClient implements FileStorageService {
         }
 
         String checksum = HexFormat.of().formatHex(digest.digest());
+        return new StoredFile(rootPath.relativize(target).toString().replace('\\', '/'), checksum, Files.size(target));
+    }
+
+    @Override
+    public StoredFile storeText(String taskId, String filename, String content, String contentType) throws IOException {
+        String originalFilename = StringUtils.cleanPath(filename == null ? "text.txt" : filename);
+        String extension = extensionOf(originalFilename);
+        String storedFilename = UUID.randomUUID() + (extension.isBlank() ? ".txt" : "." + extension);
+        Path taskDirectory = rootPath.resolve("uploads").resolve(taskId).normalize();
+        Path target = taskDirectory.resolve(storedFilename).normalize();
+
+        if (!target.startsWith(taskDirectory)) {
+            throw BusinessException.badRequest("Invalid file path");
+        }
+
+        Files.createDirectories(taskDirectory);
+        byte[] bytes = content.getBytes(StandardCharsets.UTF_8);
+        Files.write(target, bytes);
+
+        MessageDigest digest = sha256();
+        byte[] checksumBytes = digest.digest(bytes);
+        String checksum = HexFormat.of().formatHex(checksumBytes);
         return new StoredFile(rootPath.relativize(target).toString().replace('\\', '/'), checksum, Files.size(target));
     }
 

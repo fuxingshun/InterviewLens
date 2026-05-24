@@ -66,6 +66,35 @@ public class MaterialServiceImpl implements MaterialService {
     }
 
     @Override
+    @Transactional
+    public MaterialFile uploadJdText(String taskId, String jdText) throws IOException {
+        interviewTaskService.getTask(taskId);
+        String normalizedText = jdText == null ? "" : jdText.trim();
+        if (normalizedText.isBlank()) {
+            throw BusinessException.badRequest("JD text is required");
+        }
+        if (normalizedText.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > MAX_JD_SIZE) {
+            throw BusinessException.badRequest("JD text must be no larger than 20MB");
+        }
+
+        StoredFile storedFile = fileStorageService.storeText(taskId, "jd-text.txt", normalizedText, "text/plain");
+        MaterialFile materialFile = new MaterialFile(
+                UUID.randomUUID().toString(),
+                taskId,
+                FileType.JD,
+                "jd-text.txt",
+                storedFile.storagePath(),
+                "text/plain",
+                storedFile.fileSize(),
+                storedFile.checksum()
+        );
+
+        materialFileMapper.insert(materialFile);
+        interviewTaskService.markUploaded(taskId);
+        return materialFile;
+    }
+
+    @Override
     public List<MaterialFile> listMaterials(String taskId) {
         interviewTaskService.getTask(taskId);
         return materialFileMapper.selectList(new LambdaQueryWrapper<MaterialFile>()

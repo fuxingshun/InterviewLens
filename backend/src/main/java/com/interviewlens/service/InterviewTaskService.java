@@ -2,6 +2,7 @@ package com.interviewlens.service;
 
 import com.interviewlens.dto.request.CreateTaskRequest;
 import com.interviewlens.entity.InterviewTask;
+import com.interviewlens.enums.TaskStatus;
 
 public interface InterviewTaskService {
 
@@ -16,4 +17,6 @@ public interface InterviewTaskService {
     void markReady(String taskId);
 
     void markFailed(String taskId);
+
+    void updateStatus(String taskId, TaskStatus status, Integer progress, String errorMessage);
 }

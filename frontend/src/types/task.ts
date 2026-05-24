@@ -7,6 +7,7 @@ export interface InterviewTask {
   targetRole: TargetRole
   status: TaskStatus
   progress: number
+  errorMessage?: string | null
   createdAt: string
   updatedAt: string
 }

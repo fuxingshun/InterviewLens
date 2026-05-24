@@ -10,5 +10,7 @@ public interface MaterialService {
 
     MaterialFile uploadMaterial(String taskId, FileType fileType, MultipartFile file) throws IOException;
 
+    MaterialFile uploadJdText(String taskId, String jdText) throws IOException;
+
     List<MaterialFile> listMaterials(String taskId);
 }

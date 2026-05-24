@@ -11,6 +11,7 @@ public record InterviewTaskResponse(
         TargetRole targetRole,
         TaskStatus status,
         int progress,
+        String errorMessage,
         Instant createdAt,
         Instant updatedAt
 ) {
@@ -22,6 +23,7 @@ public record InterviewTaskResponse(
                 task.getTargetRole(),
                 task.getStatus(),
                 task.getProgress(),
+                task.getErrorMessage(),
                 task.getCreatedAt(),
                 task.getUpdatedAt()
         );

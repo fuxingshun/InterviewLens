@@ -69,13 +69,16 @@ public class DatabaseInterviewTaskService implements InterviewTaskService {
         updateStatus(taskId, TaskStatus.FAILED, null, null);
     }
 
-    private void updateStatus(String taskId, TaskStatus status, Integer progress, String errorMessage) {
+    @Override
+    @Transactional
+    public void updateStatus(String taskId, TaskStatus status, Integer progress, String errorMessage) {
         InterviewTask task = getTask(taskId);
         task.setStatus(status);
         if (progress != null) {
             task.setProgress(progress);
         }
         task.setErrorMessage(errorMessage);
+        task.setUpdatedAt(Instant.now());
         interviewTaskMapper.updateById(task);
     }
 }
