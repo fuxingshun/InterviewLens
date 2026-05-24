@@ -28,17 +28,20 @@ public class MockInterviewServiceImpl implements MockInterviewService {
 
     private final MaterialParseService materialParseService;
     private final ResumeOutlineExtractor resumeOutlineExtractor;
+    private final ResumeInterviewProgressPlanner resumeInterviewProgressPlanner;
     private final PromptTemplateService promptTemplateService;
     private final LlmClient llmClient;
 
     public MockInterviewServiceImpl(
             MaterialParseService materialParseService,
             ResumeOutlineExtractor resumeOutlineExtractor,
+            ResumeInterviewProgressPlanner resumeInterviewProgressPlanner,
             PromptTemplateService promptTemplateService,
             LlmClient llmClient
     ) {
         this.materialParseService = materialParseService;
         this.resumeOutlineExtractor = resumeOutlineExtractor;
+        this.resumeInterviewProgressPlanner = resumeInterviewProgressPlanner;
         this.promptTemplateService = promptTemplateService;
         this.llmClient = llmClient;
     }
@@ -51,6 +54,9 @@ public class MockInterviewServiceImpl implements MockInterviewService {
                 %s
 
                 # 简历顺序大纲
+                %s
+
+                # 简历推进状态
                 %s
 
                 # 历史对话
@@ -68,6 +74,7 @@ public class MockInterviewServiceImpl implements MockInterviewService {
                 """.formatted(
                 buildMaterialContext(parseResult),
                 buildResumeOutlineContext(parseResult),
+                buildResumeProgressContext(parseResult, request.messages()),
                 buildConversationContext(request.messages()),
                 buildAskedQuestionContext(request.messages()),
                 UUID.randomUUID(),
@@ -124,6 +131,16 @@ public class MockInterviewServiceImpl implements MockInterviewService {
 
     private String buildResumeOutlineContext(TaskParseResultResponse parseResult) {
         return resumeOutlineExtractor.formatForPrompt(parseResult.resume().rawText());
+    }
+
+    private String buildResumeProgressContext(
+            TaskParseResultResponse parseResult,
+            List<ConversationMessageRequest> messages
+    ) {
+        return resumeInterviewProgressPlanner.formatProgress(
+                resumeOutlineExtractor.extract(parseResult.resume().rawText()),
+                messages
+        );
     }
 
     private static String buildConversationContext(List<ConversationMessageRequest> messages) {

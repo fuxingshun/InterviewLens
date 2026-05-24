@@ -39,13 +39,41 @@ public class ResumeOutlineExtractor {
         }
 
         List<ResumeSection> orderedSections = new ArrayList<>();
+        int experienceOrder = 1;
+        int projectOrder = 1;
         for (int index = 0; index < sections.size(); index++) {
             MutableSection section = sections.get(index);
+            int sectionOrder = index + 1;
+            List<ResumeItem> items = new ArrayList<>();
+            if ("WORK_EXPERIENCE".equals(section.sectionType())) {
+                for (String line : section.lines()) {
+                    items.add(new ResumeItem(
+                            sectionOrder,
+                            experienceOrder++,
+                            null,
+                            "EXPERIENCE",
+                            limit(cleanItemTitle(line), 80),
+                            limit(line, MAX_PREVIEW_CHARS)
+                    ));
+                }
+            } else if ("PROJECT_EXPERIENCE".equals(section.sectionType())) {
+                for (String line : section.lines()) {
+                    items.add(new ResumeItem(
+                            sectionOrder,
+                            null,
+                            projectOrder++,
+                            "PROJECT",
+                            limit(cleanItemTitle(line), 80),
+                            limit(line, MAX_PREVIEW_CHARS)
+                    ));
+                }
+            }
             orderedSections.add(new ResumeSection(
-                    index + 1,
+                    sectionOrder,
                     section.sectionType(),
                     section.title(),
-                    limit(section.content().trim(), MAX_PREVIEW_CHARS)
+                    limit(section.content().trim(), MAX_PREVIEW_CHARS),
+                    items
             ));
         }
         return new ResumeOutline(orderedSections);
@@ -69,6 +97,22 @@ public class ResumeOutlineExtractor {
                 builder.append(": ").append(section.contentPreview());
             }
             builder.append('\n');
+            for (ResumeItem item : section.items()) {
+                builder.append("   - ")
+                        .append(item.itemType())
+                        .append(" ");
+                if (item.experienceOrder() != null) {
+                    builder.append("experienceOrder=").append(item.experienceOrder()).append(" ");
+                }
+                if (item.projectOrder() != null) {
+                    builder.append("projectOrder=").append(item.projectOrder()).append(" ");
+                }
+                builder.append("resumeSectionOrder=")
+                        .append(item.resumeSectionOrder())
+                        .append(": ")
+                        .append(item.contentPreview())
+                        .append('\n');
+            }
         }
         return builder.toString().trim();
     }
@@ -119,10 +163,49 @@ public class ResumeOutlineExtractor {
         return value.substring(0, maxChars) + "...";
     }
 
+    private static String cleanItemTitle(String line) {
+        String title = line
+                .replaceFirst("^[\\-•*·]+\\s*", "")
+                .replaceFirst("^\\d+[.)、]\\s*", "")
+                .trim();
+        int separator = firstSeparatorIndex(title);
+        if (separator > 0) {
+            title = title.substring(0, separator).trim();
+        }
+        return title;
+    }
+
+    private static int firstSeparatorIndex(String value) {
+        int result = -1;
+        for (String separator : List.of("，", ",", "：", ":", " - ", " | ")) {
+            int index = value.indexOf(separator);
+            if (index > 0 && (result < 0 || index < result)) {
+                result = index;
+            }
+        }
+        return result;
+    }
+
     public record ResumeOutline(List<ResumeSection> sections) {
     }
 
-    public record ResumeSection(int order, String sectionType, String title, String contentPreview) {
+    public record ResumeSection(
+            int order,
+            String sectionType,
+            String title,
+            String contentPreview,
+            List<ResumeItem> items
+    ) {
+    }
+
+    public record ResumeItem(
+            int resumeSectionOrder,
+            Integer experienceOrder,
+            Integer projectOrder,
+            String itemType,
+            String title,
+            String contentPreview
+    ) {
     }
 
     private record SectionHeading(String sectionType, String title) {
@@ -132,6 +215,7 @@ public class ResumeOutlineExtractor {
         private final String sectionType;
         private final String title;
         private final StringBuilder content = new StringBuilder();
+        private final List<String> lines = new ArrayList<>();
 
         private MutableSection(String sectionType, String title) {
             this.sectionType = sectionType;
@@ -151,10 +235,15 @@ public class ResumeOutlineExtractor {
                 content.append(' ');
             }
             content.append(line);
+            lines.add(line);
         }
 
         private String content() {
             return content.toString();
+        }
+
+        private List<String> lines() {
+            return lines;
         }
     }
 }

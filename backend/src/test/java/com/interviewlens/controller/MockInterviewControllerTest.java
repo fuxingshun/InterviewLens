@@ -239,6 +239,42 @@ class MockInterviewControllerTest {
     }
 
     @Test
+    void persistentSessionPromptTracksResumeTopicAndFollowUpRoundForVagueAnswers() throws Exception {
+        String taskId = insertTask();
+        when(materialParseService.getParseResult(taskId)).thenReturn(projectOrderedParseResult(taskId));
+        when(llmClient.generate(anyString(), anyString()))
+                .thenReturn("请先介绍一下你在订单系统项目中的职责。")
+                .thenReturn("你说参与开发，具体负责了哪个模块、用了什么方案、结果如何？");
+
+        String createResponse = mockMvc.perform(post("/api/tasks/{taskId}/mock-sessions", taskId))
+                .andExpect(status().isOk())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+        String sessionId = extractSessionId(createResponse);
+
+        mockMvc.perform(post("/api/mock-sessions/{sessionId}/answers", sessionId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "answer": "我参与了开发。"
+                                }
+                                """))
+                .andExpect(status().isOk());
+
+        ArgumentCaptor<String> userPrompt = ArgumentCaptor.forClass(String.class);
+        verify(llmClient, times(2)).generate(anyString(), userPrompt.capture());
+
+        String secondPrompt = userPrompt.getAllValues().get(1);
+        assertThat(secondPrompt)
+                .contains("# 简历推进状态")
+                .contains("projectOrder=1")
+                .contains("当前主题追问轮次: 第 2 轮")
+                .contains("上一轮回答偏泛: 是")
+                .contains("必须继续追问当前主题");
+    }
+
+    @Test
     void endsPersistentMockSession() throws Exception {
         String taskId = insertTask();
         when(materialParseService.getParseResult(taskId)).thenReturn(parseResult(taskId));
@@ -361,6 +397,38 @@ class MockInterviewControllerTest {
     }
 
     @Test
+    void questionUserPromptMovesToNextResumeTopicAfterThreeConcreteAnswers() throws Exception {
+        String taskId = "task-resume-topic-next";
+        when(materialParseService.getParseResult(taskId)).thenReturn(projectOrderedParseResult(taskId));
+        when(llmClient.generate(anyString(), anyString())).thenReturn("接下来我们看第二个项目。");
+
+        mockMvc.perform(post("/api/tasks/{taskId}/mock-interview/messages", taskId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "messages": [
+                                    {"role": "AI", "content": "请介绍订单系统项目。"},
+                                    {"role": "USER", "content": "我负责订单系统的核心链路设计，具体实现了 Spring Boot 接口、事务边界和 Redis 缓存优化，并用压测指标验证吞吐提升。"},
+                                    {"role": "AI", "content": "事务边界怎么设计？"},
+                                    {"role": "USER", "content": "因为下单和库存一致性要求高，所以我把数据库事务控制在订单落库和状态变更内，缓存用异步失效补偿，避免长事务。"},
+                                    {"role": "AI", "content": "结果如何复盘？"},
+                                    {"role": "USER", "content": "上线后接口耗时降低，失败补偿能覆盖异常场景，我也复盘了库存扣减幂等和告警指标。"}
+                                  ]
+                                }
+                                """))
+                .andExpect(status().isOk());
+
+        ArgumentCaptor<String> userPrompt = ArgumentCaptor.forClass(String.class);
+        verify(llmClient).generate(anyString(), userPrompt.capture());
+
+        assertThat(userPrompt.getValue())
+                .contains("当前简历主题: AI Agent 工具平台")
+                .contains("projectOrder: 2")
+                .contains("当前主题追问轮次: 第 1 轮")
+                .contains("可以进入简历中的下一个主题");
+    }
+
+    @Test
     void repeatedQuestionRequestsIncludeUniqueGenerationContext() throws Exception {
         String taskId = "task-1";
         String requestBody = """
@@ -460,6 +528,26 @@ class MockInterviewControllerTest {
                         List.of("pom.xml", "src/main/java/com/demo/OrderService.java"),
                         List.of("Sensitive file skipped: .env")
                 )),
+                Instant.now()
+        );
+    }
+
+    private static TaskParseResultResponse projectOrderedParseResult(String taskId) {
+        return new TaskParseResultResponse(
+                taskId,
+                new ResumeParseResponse(
+                        "resume-project-order",
+                        """
+                                项目经历
+                                订单系统项目，负责 Spring Boot 交易链路、Redis 缓存和事务一致性。
+                                AI Agent 工具平台，负责工具调用编排、Prompt 模板和执行日志。
+
+                                技能栈
+                                Java, Spring Boot, Redis, MySQL
+                                """
+                ),
+                null,
+                List.of(),
                 Instant.now()
         );
     }

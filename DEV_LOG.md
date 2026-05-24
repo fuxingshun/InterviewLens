@@ -1,5 +1,40 @@
 # DEV_LOG
 
+## 2026-05-24 - 完成按简历顺序推进题目
+
+### 背景
+
+TODO 中 P0 的“按简历顺序推进题目”此前已完成段落级简历大纲、题库 `source_order` 和 mock prompt 的顺序提示，但还缺少项目/经历条目级顺序，以及文本 mock 会话中“当前简历主题”和“追问轮次”的显式维护。结果是模型虽然能看到简历顺序，但服务端没有给出明确的当前推进状态，遇到泛泛回答时也缺少强约束。
+
+### 本次改动
+
+- 增强 `ResumeOutlineExtractor`：在原有 `sections[]` 基础上，为工作经历和项目经历提取有序 `items[]`。
+- 条目级顺序字段包括：
+  - `resumeSectionOrder`
+  - `experienceOrder`
+  - `projectOrder`
+  - `itemType`
+  - `title`
+  - `contentPreview`
+- 新增 `ResumeInterviewProgressPlanner`，基于简历大纲和历史对话推导当前 mock 面试推进状态：
+  - 当前简历主题。
+  - 当前主题追问轮次。
+  - 当前主题对应的项目/经历顺序。
+  - 上一轮回答是否偏泛。
+  - 下一问应继续追问还是进入下一个主题。
+- `MockInterviewServiceImpl` 的下一问 user prompt 新增“简历推进状态”，让模型明确遵守当前主题和追问轮次。
+- 收紧 `mock-interview-question-system.md`，要求模型必须遵守“简历推进状态”。
+- 本次没有新增数据库字段，条目级顺序继续保存在 `resume_profiles.structured_json`，mock 推进状态由 `answer_records` 历史对话实时推导。
+
+### 验证
+
+```bash
+mvn -Dtest=PersistenceIntegrationTest#parseResultIsStoredAndLoadedFromDatabase test
+mvn "-Dtest=MockInterviewControllerTest#persistentSessionPromptTracksResumeTopicAndFollowUpRoundForVagueAnswers,MockInterviewControllerTest#questionUserPromptMovesToNextResumeTopicAfterThreeConcreteAnswers" test
+```
+
+结果：简历条目级顺序持久化测试通过；mock 会话当前主题/追问轮次测试通过。Windows/PowerShell 下 Maven 日志仍有既有中文乱码显示问题，测试本身通过。
+
 ## 2026-05-24 - 完成结束后统一评分和面试报告
 
 ### 背景

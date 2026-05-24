@@ -175,6 +175,10 @@ class PersistenceIntegrationTest {
         assertThat(outline.path("sections").get(1).path("sectionType").asText()).isEqualTo("WORK_EXPERIENCE");
         assertThat(outline.path("sections").get(2).path("sectionType").asText()).isEqualTo("PROJECT_EXPERIENCE");
         assertThat(outline.path("sections").get(2).path("order").asInt()).isEqualTo(3);
+        assertThat(outline.path("sections").get(1).path("items").get(0).path("experienceOrder").asInt()).isEqualTo(1);
+        assertThat(outline.path("sections").get(1).path("items").get(0).path("resumeSectionOrder").asInt()).isEqualTo(2);
+        assertThat(outline.path("sections").get(2).path("items").get(0).path("projectOrder").asInt()).isEqualTo(1);
+        assertThat(outline.path("sections").get(2).path("items").get(0).path("resumeSectionOrder").asInt()).isEqualTo(3);
     }
 
     private String createTask(String taskName) throws Exception {
