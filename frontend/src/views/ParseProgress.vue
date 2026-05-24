@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   ArrowRight,
+  ChatLineRound,
   CircleCloseFilled,
   Clock,
   Document,
@@ -23,7 +24,6 @@ import { formatFileSize } from '../utils/interviewPrototype'
 const route = useRoute()
 const router = useRouter()
 const taskId = computed(() => String(route.query.taskId ?? ''))
-const position = computed(() => String(route.query.position ?? ''))
 
 const task = ref<InterviewTask | null>(null)
 const progress = ref<TaskProgress | null>(null)
@@ -115,12 +115,21 @@ async function retryParse() {
   }
 }
 
+async function enterQuestionBank() {
+  await router.push({
+    name: 'question-bank',
+    query: {
+      taskId: taskId.value,
+    },
+  })
+}
+
 async function enterMockInterview() {
   await router.push({
     name: 'mock-interview',
     query: {
       taskId: taskId.value,
-      position: position.value || undefined,
+      position: task.value?.taskName,
     },
   })
 }
@@ -209,8 +218,12 @@ function resolveError(error: unknown) {
                 <el-icon><RefreshRight /></el-icon>
                 重试解析
               </button>
-              <button class="primary-action" type="button" :disabled="!isReady" @click="enterMockInterview">
+              <button class="secondary-action" type="button" :disabled="!isReady" @click="enterMockInterview">
+                <el-icon><ChatLineRound /></el-icon>
                 进入模拟面试
+              </button>
+              <button class="primary-action" type="button" :disabled="!isReady" @click="enterQuestionBank">
+                生成独立题库
                 <el-icon><ArrowRight /></el-icon>
               </button>
             </div>

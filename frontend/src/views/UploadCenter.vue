@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import {
   ArrowRight,
@@ -18,9 +18,9 @@ import {
 import { ElMessage } from 'element-plus'
 import { uploadJdText, uploadMaterial } from '../api/material'
 import { parseTask } from '../api/parse'
-import { createTask } from '../api/task'
+import { createTask, listTasks } from '../api/task'
 import { useTaskStore } from '../stores/taskStore'
-import type { TargetRole } from '../types/task'
+import type { InterviewTask, TargetRole, TaskStatus } from '../types/task'
 import { formatFileSize } from '../utils/interviewPrototype'
 
 const router = useRouter()
@@ -30,12 +30,19 @@ const codeFile = ref<File | null>(null)
 const jobPosition = ref('')
 const jdText = ref('')
 const isSubmitting = ref(false)
+const isLoadingRecentTasks = ref(false)
+const recentTasks = ref<InterviewTask[]>([])
 const resumeDrag = ref(false)
 const codeDrag = ref(false)
 const resumeInput = ref<HTMLInputElement>()
 const codeInput = ref<HTMLInputElement>()
 
 const canStart = computed(() => Boolean(resumeFile.value) && !isSubmitting.value)
+const hasRecentTasks = computed(() => recentTasks.value.length > 0)
+
+onMounted(() => {
+  void loadRecentTasks()
+})
 
 function setDragState(event: DragEvent, target: 'resume' | 'code', active: boolean) {
   event.preventDefault()
@@ -119,6 +126,57 @@ async function startMockInterview() {
   }
 }
 
+async function loadRecentTasks() {
+  isLoadingRecentTasks.value = true
+  try {
+    recentTasks.value = await listTasks(8)
+  } catch {
+    recentTasks.value = []
+  } finally {
+    isLoadingRecentTasks.value = false
+  }
+}
+
+async function openHistory() {
+  await loadRecentTasks()
+  document.querySelector('.recent-tasks')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+}
+
+async function openQuestionBank(task: InterviewTask) {
+  await router.push({ name: 'question-bank', query: { taskId: task.id } })
+}
+
+async function openParseResult(task: InterviewTask) {
+  await router.push({ name: 'parse-progress', query: { taskId: task.id } })
+}
+
+async function openMockInterview(task: InterviewTask) {
+  await router.push({ name: 'mock-interview', query: { taskId: task.id, position: task.taskName } })
+}
+
+function statusText(status: TaskStatus) {
+  const labels: Record<TaskStatus, string> = {
+    CREATED: '已创建',
+    UPLOADED: '已上传',
+    PARSING: '解析中',
+    READY: '已就绪',
+    GENERATING: '生成中',
+    COMPLETED: '已完成',
+    FAILED: '失败',
+  }
+  return labels[status] ?? status
+}
+
+function formatTaskTime(value: string) {
+  return new Date(value).toLocaleString('zh-CN', {
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  })
+}
+
 function buildTaskName() {
   const position = jobPosition.value.trim()
   if (position) {
@@ -157,7 +215,7 @@ function resolveUploadError(error: unknown) {
       </RouterLink>
 
       <div class="header-actions">
-        <button class="history-button" type="button">
+        <button class="history-button" type="button" @click="openHistory">
           <el-icon><Tickets /></el-icon>
           历史记录
         </button>
@@ -304,6 +362,34 @@ function resolveUploadError(error: unknown) {
             </button>
           </div>
         </div>
+
+        <section class="recent-tasks">
+          <div class="section-heading">
+            <div>
+              <p class="section-eyebrow">历史任务</p>
+              <h2>最近的面试准备</h2>
+            </div>
+            <button class="refresh-button" type="button" :disabled="isLoadingRecentTasks" @click="loadRecentTasks">
+              {{ isLoadingRecentTasks ? '刷新中...' : '刷新' }}
+            </button>
+          </div>
+
+          <div v-if="isLoadingRecentTasks && !hasRecentTasks" class="recent-empty">正在读取历史任务...</div>
+          <div v-else-if="!hasRecentTasks" class="recent-empty">暂无历史任务。上传简历并解析后，这里会出现题库入口。</div>
+          <div v-else class="recent-list">
+            <article v-for="task in recentTasks" :key="task.id" class="recent-item">
+              <div class="recent-main">
+                <strong>{{ task.taskName }}</strong>
+                <span>{{ statusText(task.status) }} · {{ formatTaskTime(task.updatedAt) }}</span>
+              </div>
+              <div class="recent-actions">
+                <button type="button" @click="openQuestionBank(task)">题库</button>
+                <button type="button" @click="openParseResult(task)">解析结果</button>
+                <button type="button" @click="openMockInterview(task)">模拟面试</button>
+              </div>
+            </article>
+          </div>
+        </section>
       </section>
 
       <section v-else class="analyzing-screen">
@@ -443,6 +529,116 @@ function resolveUploadError(error: unknown) {
   border-radius: 18px;
   background: var(--figma-card);
   box-shadow: 0 1px 2px rgba(3, 2, 19, 0.05);
+}
+
+.recent-tasks {
+  width: min(100%, 1024px);
+  margin: 24px auto 0;
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  border-radius: 14px;
+  background: var(--figma-card);
+  padding: 20px;
+  box-shadow: 0 1px 2px rgba(3, 2, 19, 0.05);
+}
+
+.section-heading,
+.recent-item,
+.recent-actions {
+  display: flex;
+  align-items: center;
+}
+
+.section-heading {
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 14px;
+}
+
+.section-eyebrow {
+  margin: 0 0 4px;
+  color: #0f766e;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.section-heading h2 {
+  margin: 0;
+  font-size: 18px;
+  line-height: 1.4;
+}
+
+.refresh-button,
+.recent-actions button {
+  border: 1px solid var(--figma-border);
+  border-radius: 999px;
+  background: #ffffff;
+  color: var(--figma-foreground);
+  cursor: pointer;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.refresh-button {
+  padding: 8px 14px;
+}
+
+.refresh-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.recent-empty {
+  border: 1px dashed var(--figma-border);
+  border-radius: 10px;
+  color: var(--figma-muted-foreground);
+  padding: 22px;
+  text-align: center;
+}
+
+.recent-list {
+  display: grid;
+  gap: 10px;
+}
+
+.recent-item {
+  justify-content: space-between;
+  gap: 16px;
+  border: 1px solid var(--figma-border);
+  border-radius: 10px;
+  padding: 14px 16px;
+}
+
+.recent-main {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.recent-main strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.recent-main span {
+  color: var(--figma-muted-foreground);
+  font-size: 13px;
+}
+
+.recent-actions {
+  flex: 0 0 auto;
+  gap: 8px;
+}
+
+.recent-actions button {
+  padding: 7px 12px;
+}
+
+.recent-actions button:hover,
+.refresh-button:hover {
+  border-color: var(--figma-primary);
 }
 
 .form-grid {
@@ -875,6 +1071,17 @@ function resolveUploadError(error: unknown) {
   }
 
   .primary-action {
+    width: 100%;
+  }
+
+  .section-heading,
+  .recent-item,
+  .recent-actions {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .recent-actions button {
     width: 100%;
   }
 }

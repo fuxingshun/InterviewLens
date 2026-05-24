@@ -16,6 +16,11 @@ export async function createTask(payload: CreateTaskRequest) {
   return response.data.data
 }
 
+export async function listTasks(limit = 10) {
+  const response = await request.get<ApiResponse<InterviewTask[]>>('/tasks', { params: { limit } })
+  return response.data.data
+}
+
 export async function getTask(taskId: string) {
   const response = await request.get<ApiResponse<InterviewTask>>(`/tasks/${taskId}`)
   return response.data.data

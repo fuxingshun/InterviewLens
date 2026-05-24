@@ -27,6 +27,22 @@ const router = createRouter({
           meta: { title: '解析进度' },
         },
         {
+          path: 'question-bank',
+          name: 'question-bank',
+          component: () => import('../views/QuestionBank.vue'),
+          meta: { title: '独立题库' },
+        },
+        {
+          path: 'workspace',
+          redirect: { name: 'question-bank' },
+        },
+        {
+          path: 'questions/:questionId',
+          name: 'question-detail',
+          component: () => import('../views/QuestionDetail.vue'),
+          meta: { title: '题目详情' },
+        },
+        {
           path: ':pathMatch(.*)*',
           redirect: { name: 'upload' },
         },

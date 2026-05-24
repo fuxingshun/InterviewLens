@@ -75,6 +75,25 @@ class PersistenceIntegrationTest {
     }
 
     @Test
+    void listsRecentTasksForHomeEntry() throws Exception {
+        String olderTaskId = createTask("Older home task");
+        Thread.sleep(5);
+        String newerTaskId = createTask("Newer home task");
+
+        String response = mockMvc.perform(get("/api/tasks")
+                        .param("limit", "10"))
+                .andExpect(status().isOk())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+        JsonNode data = objectMapper.readTree(response).path("data");
+
+        assertThat(data).anySatisfy(task -> assertThat(task.path("id").asText()).isEqualTo(newerTaskId));
+        assertThat(data).anySatisfy(task -> assertThat(task.path("id").asText()).isEqualTo(olderTaskId));
+        assertThat(data.get(0).path("taskName").asText()).isEqualTo("Newer home task");
+    }
+
+    @Test
     void parseResultIsStoredAndLoadedFromDatabase() throws Exception {
         String taskId = createTask("Persistent parse task");
         upload(taskId, "RESUME", new MockMultipartFile(

@@ -6,6 +6,8 @@ import com.interviewlens.entity.InterviewTask;
 import com.interviewlens.enums.TaskStatus;
 import com.interviewlens.service.InterviewTaskService;
 import java.time.Instant;
+import java.util.Comparator;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -29,6 +31,15 @@ public class InMemoryInterviewTaskService implements InterviewTaskService {
             throw BusinessException.notFound("Task not found");
         }
         return task;
+    }
+
+    @Override
+    public List<InterviewTask> listRecentTasks(int limit) {
+        int normalizedLimit = Math.max(1, Math.min(limit, 50));
+        return tasks.values().stream()
+                .sorted(Comparator.comparing(InterviewTask::getUpdatedAt).reversed())
+                .limit(normalizedLimit)
+                .toList();
     }
 
     @Override

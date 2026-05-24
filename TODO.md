@@ -10,6 +10,7 @@
 - 后端工程已初始化：Java 21、Spring Boot、Spring Web MVC、Validation、Security、Redis、MyBatis-Plus、Spring AI、Tika。
 - 已有基础 API：
   - `POST /api/tasks` 创建面试准备任务。
+  - `GET /api/tasks` 查询最近面试准备任务，用于主页找回历史题库入口。
   - `GET /api/tasks/{taskId}` 查询任务状态。
   - `POST /api/tasks/{taskId}/materials` 上传简历、源码 zip、JD 文件。
   - `GET /api/tasks/{taskId}/materials` 查询上传材料。
@@ -34,15 +35,15 @@
 
 ### 主要缺口
 
-- 当前任务、材料元数据、简历解析结果和源码包扫描结果已接入 MySQL 持久化；后续题库、答案、mock session、作答记录和报告还需要在对应功能开发时接入真实业务写入。
+- 当前任务、材料元数据、简历解析结果、源码包扫描结果、题库和参考答案已接入 MySQL 持久化；后续 mock session、作答记录和报告还需要在对应功能开发时接入真实业务写入。
 - 核心业务表结构和 MyBatis-Plus Mapper 已落地，复杂查询 XML 暂未需要。
 - JD 文本输入已接入上传流程，会通过 `POST /api/tasks/{taskId}/materials/jd-text` 保存为 `JD` 材料，并在解析时写入 `jd_profiles`。
-- 题库生成、参考答案生成还没有从模拟面试中抽离为独立功能。
+- 题库生成、参考答案生成已从模拟面试中抽离为平级独立功能，后端会写入 `interview_questions` 和 `reference_answers`；独立题库页会按简历顺序扁平展示“问题 N + 可直接口述的参考答案”，并与模拟面试入口并列。题库生成已改为每批 3 道的追加生成，并对 DeepSeek/OpenAI-compatible 调用启用 JSON Mode、结构修复、JSON string 拆包、历史答案清洗和 1 道题降级兜底。
 - mock 面试目前是前端会话态 + 即时 LLM 调用，没有后端会话表、作答记录表、历史记录接口。
 - 评分、追问质量评估、面试报告生成、报告页仍未实现。
 - SSE/流式输出工具存在占位，但后端尚未提供流式生成接口。
 - 模型配置 API 和设置页仍是占位，API Key 加密存储还未实现。
-- 前端路由已包含上传页、解析进度页和模拟面试页；PRD 中的工作台、题目详情页、报告页、设置页尚未落地。
+- 前端路由已包含上传页、解析进度页、独立题库页、题目详情页和模拟面试页；主页已接入最近任务列表，可从历史任务回到独立题库、解析结果或模拟面试；PRD 中的报告页、设置页尚未落地。
 
 ## P0 - 先补齐 MVP 闭环
 
@@ -79,17 +80,23 @@
 
 用户想法：当前生成模拟面试题以及相应回答应抽离成另一个功能。
 
-- [ ] 新增 `QuestionGenerationService`，专门生成结构化题库。
-- [ ] 新增 `AnswerGenerationService`，专门为题目生成参考答案。
-- [ ] 新增接口草案：
+- [x] 新增 `QuestionGenerationService`，专门生成结构化题库；当前默认每批生成 3 道，并基于已有题库继续追加。
+- [x] 新增 `AnswerGenerationService`，专门为题目生成参考答案。
+- [x] 新增接口草案：
   - `POST /api/tasks/{taskId}/questions/generate`
   - `GET /api/tasks/{taskId}/questions`
   - `GET /api/questions/{questionId}`
   - `POST /api/questions/{questionId}/answer/generate`
-- [ ] 题目字段至少包含：题目正文、题型、难度、来源依据、考察点、追问方向、优先级、简历顺序位置。
-- [ ] 答案字段至少包含：面试口语版、详细理解版、项目关联、常见坑点。
-- [ ] 前端新增工作台/题库列表/题目详情页。
-- [ ] mock 面试只负责“会话式追问”，不再承担批量题库职责。
+  - `POST /api/tasks/{taskId}/question-bank/generate`
+  - `GET /api/tasks/{taskId}/question-bank`
+- [x] 题目字段至少包含：题目正文、题型、难度、来源依据、考察点、追问方向、优先级、简历顺序位置。
+- [x] 答案字段至少包含：面试口语版、详细理解版、项目关联、常见坑点。
+- [x] 前端新增独立题库页和题目详情页；解析完成后“生成独立题库”和“进入模拟面试”为平级入口。
+- [x] 主页新增最近任务入口，避免误退回主页后找不到已生成题库。
+- [x] 独立题库生成会同步生成参考答案，并按简历顺序扁平展示“问题 N + 参考答案”，不再按技术模块分组。
+- [x] 独立题库列表只展示面试口语版 `directAnswer`；后端会清理模型 JSON 外壳和历史脏答案，避免用户看到结构化 JSON 字段。
+- [x] 后端会清理历史答案中的 `[内容已截断]` 标记；用户可见答案保存时不再追加截断提示。
+- [x] mock 面试只负责“会话式追问”，不再承担批量题库职责；当前保留即时 mock 接口，批量题库已由独立 service 和接口承担。
 
 ### 4. 按简历顺序推进题目
 
@@ -97,7 +104,7 @@
 
 - [x] 简历解析时保留段落顺序，例如：基本信息、教育、工作经历、项目经历、技能栈、自我评价；当前以段落级 `sections[].order` 写入 `resume_profiles.structured_json`。
 - [ ] 为经历和项目生成稳定的 `resume_section_order`、`project_order`、`experience_order`；当前已完成段落级顺序，项目/经历条目级顺序待独立题库生成时细化。
-- [ ] 题库生成时按简历顺序写入 `source_order`，前端默认按该顺序展示。
+- [x] 题库生成时按简历顺序写入 `source_order`，前端默认按该顺序扁平展示；当前由题库生成 prompt 要求 LLM 沿简历顺序生成，服务端按已有最大 `source_order` 递增入库，保证连续追加。
 - [ ] mock 面试会话中维护当前简历段落和追问轮次；当前即时 mock prompt 已显式携带简历顺序大纲，真正的会话状态维护待 mock session 持久化。
 - [ ] 同一主题追问 1-3 轮后，再进入简历下一个主题。
 - [ ] 当用户回答过泛时优先追问细节，不直接跳到下一个简历点。
@@ -143,6 +150,7 @@
   - `GET /api/mock-sessions`
   - `GET /api/mock-sessions/{sessionId}`
   - `GET /api/tasks/{taskId}/mock-sessions`
+- [x] 已先补齐任务级最近记录接口 `GET /api/tasks`，用于主页找回独立题库；完整 mock session 历史仍待实现。
 - [ ] 支持按任务、岗位、状态、创建时间筛选。
 - [ ] 返回列表摘要：岗位、任务名、开始时间、结束时间、题目数、总时长、总体评分、是否有报告。
 - [ ] 详情接口返回完整会话记录、回答记录、评分、报告引用。
@@ -215,7 +223,7 @@
 ## 建议实施顺序
 
 1. 先完成 MySQL 持久化和核心表结构。
-2. 再抽离题库生成/答案生成功能，形成“准备工作台”。
+2. 再抽离题库生成/答案生成功能，形成与模拟面试平级的“独立题库”。
 3. 然后实现文本 1v1 mock session 持久化、评分和报告。
 4. 接着做历史记录页面和后端查询接口。
 5. 最后在稳定的文本会话模型上叠加语音输入输出。

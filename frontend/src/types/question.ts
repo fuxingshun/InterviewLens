@@ -10,9 +10,54 @@ export type QuestionType =
   | 'AI_AGENT'
   | 'BEHAVIOR'
 
-export interface InterviewQuestion {
+export type Difficulty = 'BASIC' | 'MEDIUM' | 'ADVANCED'
+export type SourceBasis = 'RESUME' | 'SOURCE_CODE' | 'JD' | 'KNOWLEDGE_BASE'
+export type Priority = 'P0' | 'P1' | 'P2'
+
+export interface QuestionSummary {
   id: string
+  taskId: string
   title: string
+  questionText: string
   questionType: QuestionType
-  difficulty: 'BASIC' | 'MEDIUM' | 'ADVANCED'
+  difficulty: Difficulty
+  sourceBasis: SourceBasis
+  competencyPoints: string[]
+  followUpDirections: string[]
+  priority: Priority
+  status: string
+  sourceOrder?: number | null
+  createdAt: string
+}
+
+export interface ReferenceAnswer {
+  id: string
+  questionId: string
+  answerType: 'STAR' | 'TECHNICAL' | 'MIXED'
+  directAnswer: string
+  detailAnswer: string
+  projectRelation: string
+  caveats: string
+  createdAt: string
+  updatedAt: string
+}
+
+export interface QuestionDetail {
+  question: QuestionSummary
+  answer?: ReferenceAnswer | null
+}
+
+export interface QuestionBankItem {
+  question: QuestionSummary
+  answer?: ReferenceAnswer | null
+}
+
+export interface QuestionBankGroup {
+  groupKey: string
+  title: string
+  items: QuestionBankItem[]
+}
+
+export interface QuestionGenerateOptions {
+  count?: number
 }

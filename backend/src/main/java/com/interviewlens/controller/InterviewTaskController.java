@@ -5,11 +5,13 @@ import com.interviewlens.dto.request.CreateTaskRequest;
 import com.interviewlens.dto.response.InterviewTaskResponse;
 import com.interviewlens.service.InterviewTaskService;
 import jakarta.validation.Valid;
+import java.util.List;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
@@ -25,6 +27,15 @@ public class InterviewTaskController {
     @PostMapping
     public ApiResponse<InterviewTaskResponse> createTask(@Valid @RequestBody CreateTaskRequest request) {
         return ApiResponse.ok(InterviewTaskResponse.from(interviewTaskService.createTask(request)));
+    }
+
+    @GetMapping
+    public ApiResponse<List<InterviewTaskResponse>> listTasks(
+            @RequestParam(defaultValue = "10") int limit
+    ) {
+        return ApiResponse.ok(interviewTaskService.listRecentTasks(limit).stream()
+                .map(InterviewTaskResponse::from)
+                .toList());
     }
 
     @GetMapping("/{taskId}")

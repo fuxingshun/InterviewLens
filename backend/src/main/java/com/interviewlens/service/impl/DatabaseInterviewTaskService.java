@@ -1,5 +1,6 @@
 package com.interviewlens.service.impl;
 
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.interviewlens.common.error.BusinessException;
 import com.interviewlens.dto.request.CreateTaskRequest;
 import com.interviewlens.entity.InterviewTask;
@@ -7,6 +8,7 @@ import com.interviewlens.enums.TaskStatus;
 import com.interviewlens.mapper.InterviewTaskMapper;
 import com.interviewlens.service.InterviewTaskService;
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -43,6 +45,15 @@ public class DatabaseInterviewTaskService implements InterviewTaskService {
             throw BusinessException.notFound("Task not found");
         }
         return task;
+    }
+
+    @Override
+    public List<InterviewTask> listRecentTasks(int limit) {
+        int normalizedLimit = Math.max(1, Math.min(limit, 50));
+        return interviewTaskMapper.selectList(new LambdaQueryWrapper<InterviewTask>()
+                .orderByDesc(InterviewTask::getUpdatedAt)
+                .orderByDesc(InterviewTask::getCreatedAt)
+                .last("limit " + normalizedLimit));
     }
 
     @Override

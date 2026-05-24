@@ -1,5 +1,283 @@
 # DEV_LOG
 
+## 2026-05-24 - 主页增加最近任务和题库找回入口
+
+### 背景
+
+用户在生成独立题库后，如果误退回主页，就无法重新找到刚才生成的题库。原因是主页“历史记录”按钮没有接入真实数据，后端也没有任务列表接口，只能通过已知 `taskId` 进入题库。
+
+### 本次改动
+
+- `InterviewTaskService` 增加 `listRecentTasks`，数据库实现按 `updated_at` 和 `created_at` 倒序返回最近任务。
+- `InterviewTaskController` 新增 `GET /api/tasks?limit=10`，用于主页读取最近任务。
+- 前端 `api/task.ts` 增加 `listTasks`。
+- `UploadCenter.vue` 在主页展示“最近的面试准备”，每条任务提供：
+  - 题库入口。
+  - 解析结果入口。
+  - 模拟面试入口。
+- 顶部“历史记录”按钮会刷新最近任务并滚动到历史任务区域。
+- 增加回归测试覆盖主页历史入口所需的最近任务接口。
+
+### 验证
+
+```bash
+mvn -Dtest=PersistenceIntegrationTest#listsRecentTasksForHomeEntry test
+mvn test
+npm run build
+```
+
+结果：新增定向测试通过；后端完整测试 33 个通过；前端构建通过。前端构建仍有既有的 `@vueuse/core` Rolldown pure annotation 警告和 chunk size 警告，未影响产物生成。
+
+## 2026-05-24 - 独立题库改为按简历顺序扁平展示
+
+### 背景
+
+独立题库页仍按 Java、Spring、数据库等模块展示，并显示题目总数、已生成答案等统计卡片。用户期望它更像一份按简历顺序整理的面试问答清单：只展示“问题 N”和“参考答案”，每次追加生成后序号自然递增。另外，部分答案中出现了 `[内容已截断]`，影响直接复习使用。
+
+### 本次改动
+
+- `QuestionBankServiceImpl` 不再按技术模块分组，改为返回单个按 `source_order` 排序的题库列表。
+- `question-generate-system.md` 强化约束：题目必须严格按简历从上到下推进，追加生成时从已有题目之后继续，不按技术模块重新分组。
+- `QuestionBank.vue` 移除顶部统计卡片，只保留生成状态和连续问答列表。
+- 独立题库页不再展示模块标题，只展示 `问题 1`、`问题 2`、`问题 3` 等连续序号和参考答案。
+- `AnswerGenerationServiceImpl` 保存用户可见答案时不再使用带 `[内容已截断]` 标记的截断函数。
+- `ReferenceAnswerTextSanitizer` 会清理历史答案中已经存在的 `[内容已截断]` 标记。
+- 增加回归测试覆盖历史截断标记清理。
+
+### 验证
+
+```bash
+mvn -Dtest=QuestionControllerTest test
+mvn test
+npm run build
+```
+
+结果：题库控制器 12 个测试通过；后端完整测试 32 个通过；前端构建通过。前端构建仍有既有的 `@vueuse/core` Rolldown pure annotation 警告和 chunk size 警告，未影响产物生成。
+
+## 2026-05-24 - 清理独立题库答案 JSON 外壳并收敛口述答案
+
+### 背景
+
+独立题库页出现了参考答案直接展示模型结构化 JSON 的问题，例如把 `answerType`、`directAnswer` 等字段原样显示给用户。同时答案内容偏长、偏复习资料化，不适合直接在面试中口述。
+
+### 本次改动
+
+- `AnswerGenerationServiceImpl` 支持解析“JSON 字符串里包 JSON 对象”的模型返回，避免把整段结构化 JSON 当成普通文本兜底保存。
+- 新增 `ReferenceAnswerTextSanitizer`，在保存和响应时清理历史脏数据中的 JSON 外壳，只保留对应答案字段文本。
+- `ReferenceAnswerResponse` 返回前会清洗答案字段，已经入库的旧脏答案刷新后不再直接暴露 `answerType`、`directAnswer` 等结构字段。
+- 独立题库页继续只展示 `directAnswer`，不展示详细理解、项目关联和坑点，页面形态更接近“问题 + 可直接口述的参考答案”。
+- 收紧 `answer-generate-system.md`，要求使用第一人称、口语化、只回答当前问题，`directAnswer` 控制在 120-220 字。
+- 增加回归测试覆盖：
+  - 模型返回外层 JSON string 时能正确拆出答案。
+  - 数据库已存在 JSON 外壳答案时，题库列表接口会返回清洗后的口述答案。
+
+### 验证
+
+```bash
+mvn -Dtest=QuestionControllerTest test
+mvn test
+npm run build
+```
+
+结果：题库控制器 11 个测试通过；后端完整测试 31 个通过；前端构建通过。前端构建仍有既有的 `@vueuse/core` Rolldown pure annotation 警告和 chunk size 警告，未影响产物生成。
+
+## 2026-05-24 - 参考答案非 JSON 时保留普通文本兜底
+
+### 背景
+
+独立题库生成中，参考答案阶段即使经过一次 JSON 修复，模型仍可能继续返回普通文本而不是 JSON。此前这种情况会返回 `模型未返回可解析的参考答案 JSON，请重试`，导致整批题库生成失败。
+
+### 本次改动
+
+- `AnswerGenerationServiceImpl` 在两次 JSON 解析均失败后，不再直接中断题库生成。
+- 如果模型返回了普通文本，会将普通文本包装成 `MIXED` 类型参考答案并入库。
+- 如果模型没有返回可用文本，则基于题目标题生成一个保守兜底答案，保证独立题库接口不因单题答案格式失败而整体失败。
+- 兜底答案会在 `caveats` 中标记“模型未返回标准 JSON，系统已保留可用文本作为参考答案”，便于后续人工复核。
+- 增加回归测试覆盖“两次参考答案均非 JSON，但仍成功保存普通文本答案”的场景。
+
+### 验证
+
+```bash
+mvn -Dtest=QuestionControllerTest test
+mvn test
+```
+
+结果：题库控制器 9 个测试通过；后端完整测试 29 个通过。
+
+## 2026-05-24 - 修复独立题库参考答案非 JSON 失败
+
+### 背景
+
+独立题库生成会同步生成参考答案。此前题目生成已有 JSON 修复逻辑，但参考答案生成只做了一次 JSON Mode 调用；当模型返回解释性文本或非 JSON 内容时，接口仍会返回 `Generated content does not contain JSON`。
+
+### 本次改动
+
+- `AnswerGenerationServiceImpl` 增加参考答案 JSON 修复逻辑。
+- 首次参考答案输出不可解析时，会带上上一轮输出和原始任务，再次要求模型只返回合法 JSON。
+- 第二次仍失败时，返回更明确的错误：`模型未返回可解析的参考答案 JSON，请重试`。
+- 增加回归测试：独立题库生成中题目成功、答案第一次非 JSON、修复后成功。
+
+### 验证
+
+```bash
+mvn -Dtest=QuestionControllerTest test
+mvn test
+npm run build
+```
+
+结果：题库控制器 8 个测试通过；后端完整测试 28 个通过；前端构建通过。
+
+## 2026-05-24 - 增强独立题库生成中的状态反馈
+
+### 背景
+
+独立题库生成是同步请求，后端会先生成题目，再为新题同步生成参考答案。真实模型调用可能需要几十秒到数分钟，原页面只有按钮文案变为“生成中...”，用户难以判断请求是否已经发出、是否仍在生成。
+
+### 本次改动
+
+- `QuestionBank.vue` 增加全宽生成状态区，点击生成后立即显示“正在生成独立题库”。
+- 状态文案明确说明正在生成题目并同步生成参考答案，通常需要 30 秒到 2 分钟。
+- 请求超过 20 秒后，状态文案自动切换为“模型仍在生成中，请不要刷新页面”。
+- 生成期间禁用“生成独立题库/继续生成”和“模拟面试”按钮，避免重复请求或中途跳转。
+- 请求结束、失败或页面卸载时清理计时器，避免状态残留。
+
+### 验证
+
+```bash
+npm run build
+```
+
+结果：前端构建通过；仍有既有的 `@vueuse/core` Rolldown pure annotation 警告和 chunk size 警告。
+
+## 2026-05-24 - 修正独立题库为平级复习功能
+
+### 背景
+
+此前题库页面被实现为“模拟面试前的准备工作台”，与用户期望不一致。用户需要的是和“模拟面试”平级的独立题库功能：生成一份按模块组织的复习资料，题目和参考答案同步生成，形态接近“问题 + 参考答案”的文档。
+
+### 本次改动
+
+- 新增 `QuestionBankService`，聚合题目生成和答案生成：每次生成新题后，会同步为新题生成参考答案。
+- 新增独立题库聚合接口：
+  - `POST /api/tasks/{taskId}/question-bank/generate`
+  - `GET /api/tasks/{taskId}/question-bank`
+- 新增题库分组响应 DTO：`QuestionBankGroupResponse` 和 `QuestionBankItemResponse`，按 Java 基础、Spring/微服务、数据库/缓存、项目源码、AI/Agent、行为面试等模块返回。
+- 新增 `QuestionBank.vue`，以阅读型文档展示“模块 -> 问题 -> 参考答案”，替代原准备工作台入口。
+- `ParseProgress.vue` 完成后展示两个平级入口：“生成独立题库”和“进入模拟面试”。
+- `/workspace` 路由保留为兼容重定向到 `/question-bank`，避免旧链接失效。
+- `AnswerGenerationServiceImpl` 的结构化答案生成切换为 `generateJson`，和题库生成一样走 DeepSeek/OpenAI-compatible JSON Mode。
+
+### 验证
+
+```bash
+mvn -Dtest=QuestionControllerTest test
+```
+
+结果：题库控制器 7 个测试通过，新增覆盖独立题库接口同步生成题目和答案、按模块返回。
+
+## 2026-05-24 - 题库生成改为小批次追加和 DeepSeek JSON Mode
+
+### 背景
+
+题库生成虽然已有非 JSON 输出重试，但在 DeepSeek `deepseek-v4-pro` 场景下仍可能连续返回无法解析的内容。一次生成题目过多会放大 JSON 输出长度、截断和格式漂移风险；用户接受“每次生成少量题目，后续继续生成”的交互方式。
+
+### 本次改动
+
+- `LlmClient` 新增 `generateJson`，Spring AI OpenAI-compatible 调用会携带 `response_format: {"type":"json_object"}`，并将结构化生成温度降为 `0.2`。
+- 题库生成默认从 8 道改为每批 3 道，接口入参 `count` 调整为 1-5。
+- 生成 prompt 增加“已有题库”上下文，要求模型沿简历顺序继续生成新题，避免重复已有题目。
+- 服务端不再信任模型输出的 `sourceOrder` 作为最终顺序，而是按当前任务已有最大 `source_order` 递增入库，保证追加题目排在已有题目后面。
+- 服务端会对已有题目和本轮新题做标题+正文指纹去重；如果本轮全部重复，会返回明确错误。
+- 如果 3 道小批次生成和 JSON 修复仍失败，后端会自动降级尝试只生成 1 道题。
+- 独立题库页按钮改为“生成独立题库 / 继续生成 3 道”，不再表达为重新生成。
+
+### 验证
+
+```bash
+mvn -Dtest=QuestionControllerTest test
+```
+
+结果：题库控制器 6 个测试通过，覆盖结构化生成、追加生成、已有题目上下文、JSON 修复和失败返回。
+
+## 2026-05-24 - 修复题库生成时模型未返回 JSON 的失败
+
+### 背景
+
+点击工作台“生成题库”时，后端返回 `Generated content does not contain JSON`。原因是题库生成接口要求模型输出可解析 JSON，但实际模型有概率返回解释性文本或非 JSON 内容，导致服务端第一轮解析失败后直接返回 400。
+
+### 本次改动
+
+- `QuestionGenerationServiceImpl` 在首次输出不含可解析 JSON 时，会带上上一轮无效输出和原始任务，使用同一个题库生成 system prompt 重新请求一次。
+- 第二轮 prompt 明确要求只输出 JSON 对象，根对象必须包含 `questions` 数组，不允许 Markdown、代码块或解释。
+- 如果第二轮仍不可解析，返回更明确的错误：`模型未返回可解析的题库 JSON，请重试或减少生成数量`。
+- 补充回归测试覆盖“第一次非 JSON、第二次成功”和“两次均无效后返回 400”的场景。
+
+### 验证
+
+```bash
+mvn -Dtest=QuestionControllerTest test
+```
+
+结果：题库控制器 5 个测试通过。
+
+已重启本地后端服务，当前 `8080` 端口运行的是包含该修复的进程。
+
+## 2026-05-24 - 完成独立题库和参考答案生成
+
+### 背景
+
+TODO 中 P0 的“独立题库和答案生成功能”要求把当前即时 mock 面试中的提问/参考回答能力抽离成独立题库模块。此前系统只有 `POST /api/tasks/{taskId}/mock-interview/messages` 和 `POST /api/tasks/{taskId}/mock-interview/answer-draft`，适合会话式追问，但没有结构化题库表的真实写入，也没有工作台和题目详情页。
+
+### 本次改动
+
+- 新增 `QuestionGenerationService`，基于解析后的简历、JD、源码摘要和简历顺序大纲调用 LLM，解析结构化 JSON 后写入 `interview_questions`。
+- 新增 `AnswerGenerationService`，基于单道题目和候选人材料生成结构化参考答案，并写入或更新 `reference_answers`。
+- 新增独立 Prompt 模板：
+  - `question-generate-system.md`
+  - `answer-generate-system.md`
+- 新增题库接口：
+  - `POST /api/tasks/{taskId}/questions/generate`
+  - `GET /api/tasks/{taskId}/questions`
+  - `GET /api/questions/{questionId}`
+  - `POST /api/questions/{questionId}/answer/generate`
+- 新增题库/答案 DTO 和 LLM 结构化输出 DTO，服务端会校验必填字段，并在 JSON 解析失败时返回可理解错误。
+- 前端补齐 `api/question.ts` 和 `types/question.ts`。
+- 新增 `Workspace.vue` 作为面试准备工作台，支持生成题库、查看题目统计、筛选和按简历顺序浏览题目。
+- 新增 `QuestionDetail.vue`，支持查看题目正文、考察点、追问方向，并生成/重新生成参考答案。
+- `ParseProgress.vue` 的完成入口改为进入准备工作台；mock 面试入口保留，但本次不改造 mock session。
+
+### 验证
+
+- 运行新增题库控制器测试：
+
+```bash
+mvn -Dtest=QuestionControllerTest test
+```
+
+结果：4 个测试通过，覆盖题库生成落库、列表按 `source_order` 返回、答案生成落库、详情携带答案，以及无效结构化输出错误。
+
+- 运行完整后端测试：
+
+```bash
+mvn test
+```
+
+结果：后端测试 24 个通过，0 失败，0 错误。
+
+- 运行前端构建：
+
+```bash
+npm run build
+```
+
+结果：构建通过；仍有既有的 `@vueuse/core` Rolldown pure annotation 警告和 chunk size 警告，未影响产物生成。
+
+### 后续注意
+
+- 本次题库生成是同步接口，适合先完成 MVP 工作台闭环；如果后续题量增大或模型耗时明显，应接入已有 `TaskProgressService` 或 SSE 进度机制。
+- mock 面试仍是即时会话式调用，尚未改为基于题库或后端 `mock_sessions` 状态推进；这属于 TODO 的 mock session 持久化任务。
+- 题目顺序当前使用 LLM 输出的 `sourceOrder`，并以生成顺序兜底；更细的项目/经历条目级顺序仍可在后续解析结构化增强时完善。
+
 ## 2026-05-24 - 完成材料异步解析和任务进度
 
 ### 背景

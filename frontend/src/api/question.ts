@@ -1,1 +1,50 @@
-export {}
+import { request } from './request'
+import type {
+  QuestionBankGroup,
+  QuestionDetail,
+  QuestionGenerateOptions,
+  QuestionSummary,
+  ReferenceAnswer,
+} from '../types/question'
+
+interface ApiResponse<T> {
+  success: boolean
+  data: T
+  message: string
+}
+
+export async function generateQuestions(taskId: string, options: QuestionGenerateOptions = {}) {
+  const response = await request.post<ApiResponse<QuestionSummary[]>>(
+    `/tasks/${taskId}/questions/generate`,
+    options,
+  )
+  return response.data.data
+}
+
+export async function generateQuestionBank(taskId: string, options: QuestionGenerateOptions = {}) {
+  const response = await request.post<ApiResponse<QuestionBankGroup[]>>(
+    `/tasks/${taskId}/question-bank/generate`,
+    options,
+  )
+  return response.data.data
+}
+
+export async function getQuestionBank(taskId: string) {
+  const response = await request.get<ApiResponse<QuestionBankGroup[]>>(`/tasks/${taskId}/question-bank`)
+  return response.data.data
+}
+
+export async function listQuestions(taskId: string) {
+  const response = await request.get<ApiResponse<QuestionSummary[]>>(`/tasks/${taskId}/questions`)
+  return response.data.data
+}
+
+export async function getQuestion(questionId: string) {
+  const response = await request.get<ApiResponse<QuestionDetail>>(`/questions/${questionId}`)
+  return response.data.data
+}
+
+export async function generateAnswer(questionId: string) {
+  const response = await request.post<ApiResponse<ReferenceAnswer>>(`/questions/${questionId}/answer/generate`)
+  return response.data.data
+}
