@@ -79,7 +79,19 @@ class PersistenceIntegrationTest {
                 "file",
                 "resume.txt",
                 MediaType.TEXT_PLAIN_VALUE,
-                "Java backend developer with Spring Boot and Redis experience".getBytes(StandardCharsets.UTF_8)
+                """
+                        Education
+                        Software Engineering Bachelor
+
+                        Work Experience
+                        Java backend developer responsible for transaction stability.
+
+                        Project Experience
+                        Spring Boot Redis flash sale system, responsible for stock deduction and rate limiting.
+
+                        Skills
+                        Java, Spring Boot, Redis
+                        """.getBytes(StandardCharsets.UTF_8)
         ));
         upload(taskId, "SOURCE_ZIP", new MockMultipartFile(
                 "file",
@@ -114,6 +126,17 @@ class PersistenceIntegrationTest {
 
         assertThat(data.path("resume").path("rawText").asText()).contains("Spring Boot");
         assertThat(data.path("sourcePackages").get(0).path("directoryEntries").get(0).asText()).isEqualTo("pom.xml");
+
+        String structuredJson = jdbcTemplate.queryForObject(
+                "select structured_json from resume_profiles where task_id = ?",
+                String.class,
+                taskId
+        );
+        JsonNode outline = objectMapper.readTree(structuredJson);
+        assertThat(outline.path("sections").get(0).path("sectionType").asText()).isEqualTo("EDUCATION");
+        assertThat(outline.path("sections").get(1).path("sectionType").asText()).isEqualTo("WORK_EXPERIENCE");
+        assertThat(outline.path("sections").get(2).path("sectionType").asText()).isEqualTo("PROJECT_EXPERIENCE");
+        assertThat(outline.path("sections").get(2).path("order").asInt()).isEqualTo(3);
     }
 
     private String createTask(String taskName) throws Exception {

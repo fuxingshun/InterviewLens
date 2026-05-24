@@ -95,6 +95,51 @@ class MockInterviewControllerTest {
     }
 
     @Test
+    void questionUserPromptIncludesResumeOutlineInResumeOrder() throws Exception {
+        String taskId = "task-ordered-resume";
+        when(materialParseService.getParseResult(taskId)).thenReturn(new TaskParseResultResponse(
+                taskId,
+                new ResumeParseResponse(
+                        "resume-ordered",
+                        """
+                                教育经历
+                                北京某大学 软件工程 本科
+
+                                工作经历
+                                某科技公司 Java 后端开发，负责交易链路稳定性。
+
+                                项目经历
+                                Spring Boot Redis 秒杀系统，负责库存扣减和接口限流。
+
+                                技能栈
+                                Java, Spring Boot, Redis
+                                """
+                ),
+                List.of(),
+                Instant.now()
+        ));
+        when(llmClient.generate(anyString(), anyString())).thenReturn("你先介绍一下你的教育背景和第一段工作经历。");
+
+        mockMvc.perform(post("/api/tasks/{taskId}/mock-interview/messages", taskId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "messages": []
+                                }
+                                """))
+                .andExpect(status().isOk());
+
+        ArgumentCaptor<String> userPrompt = ArgumentCaptor.forClass(String.class);
+        verify(llmClient).generate(anyString(), userPrompt.capture());
+
+        String prompt = userPrompt.getValue();
+        assertThat(prompt).contains("# 简历顺序大纲");
+        assertThat(prompt.indexOf("1. 教育经历")).isLessThan(prompt.indexOf("2. 工作经历"));
+        assertThat(prompt.indexOf("2. 工作经历")).isLessThan(prompt.indexOf("3. 项目经历"));
+        assertThat(prompt.indexOf("3. 项目经历")).isLessThan(prompt.indexOf("4. 技能栈"));
+    }
+
+    @Test
     void repeatedQuestionRequestsIncludeUniqueGenerationContext() throws Exception {
         String taskId = "task-1";
         String requestBody = """

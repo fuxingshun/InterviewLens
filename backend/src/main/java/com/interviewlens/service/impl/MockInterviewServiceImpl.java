@@ -8,6 +8,7 @@ import com.interviewlens.dto.response.ConversationMessageResponse;
 import com.interviewlens.dto.response.SourcePackageParseResponse;
 import com.interviewlens.dto.response.TaskParseResultResponse;
 import com.interviewlens.llm.LlmClient;
+import com.interviewlens.parser.ResumeOutlineExtractor;
 import com.interviewlens.service.MaterialParseService;
 import com.interviewlens.service.MockInterviewService;
 import com.interviewlens.service.PromptTemplateService;
@@ -26,15 +27,18 @@ public class MockInterviewServiceImpl implements MockInterviewService {
     private static final String ANSWER_PROMPT = "mock-interview-answer-system.md";
 
     private final MaterialParseService materialParseService;
+    private final ResumeOutlineExtractor resumeOutlineExtractor;
     private final PromptTemplateService promptTemplateService;
     private final LlmClient llmClient;
 
     public MockInterviewServiceImpl(
             MaterialParseService materialParseService,
+            ResumeOutlineExtractor resumeOutlineExtractor,
             PromptTemplateService promptTemplateService,
             LlmClient llmClient
     ) {
         this.materialParseService = materialParseService;
+        this.resumeOutlineExtractor = resumeOutlineExtractor;
         this.promptTemplateService = promptTemplateService;
         this.llmClient = llmClient;
     }
@@ -44,6 +48,9 @@ public class MockInterviewServiceImpl implements MockInterviewService {
         TaskParseResultResponse parseResult = materialParseService.getParseResult(taskId);
         String userPrompt = """
                 # 候选人材料
+                %s
+
+                # 简历顺序大纲
                 %s
 
                 # 历史对话
@@ -57,6 +64,7 @@ public class MockInterviewServiceImpl implements MockInterviewService {
                 请生成下一句面试官提问。
                 """.formatted(
                 buildMaterialContext(parseResult),
+                buildResumeOutlineContext(parseResult),
                 buildConversationContext(request.messages()),
                 UUID.randomUUID(),
                 Instant.now()
@@ -88,7 +96,7 @@ public class MockInterviewServiceImpl implements MockInterviewService {
         return new AnswerDraftResponse(content);
     }
 
-    private static String buildMaterialContext(TaskParseResultResponse parseResult) {
+    private String buildMaterialContext(TaskParseResultResponse parseResult) {
         StringBuilder builder = new StringBuilder();
         builder.append("任务ID: ").append(parseResult.taskId()).append('\n');
         builder.append("简历文本:\n").append(limit(parseResult.resume().rawText(), MAX_RESUME_CONTEXT_CHARS)).append("\n\n");
@@ -103,6 +111,10 @@ public class MockInterviewServiceImpl implements MockInterviewService {
             }
         }
         return builder.toString();
+    }
+
+    private String buildResumeOutlineContext(TaskParseResultResponse parseResult) {
+        return resumeOutlineExtractor.formatForPrompt(parseResult.resume().rawText());
     }
 
     private static String buildConversationContext(List<ConversationMessageRequest> messages) {

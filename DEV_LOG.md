@@ -1,5 +1,40 @@
 # DEV_LOG
 
+## 2026-05-24 - 按简历顺序推进模拟提问
+
+### 背景
+
+TODO 中 P0 的“按简历顺序推进题目”要求模拟面试更接近真实面试官阅读简历的方式：先从简历靠前的段落、经历或项目开始，围绕同一主题追问，再进入后续内容。此前系统 prompt 已有顺序约束，但传给 LLM 的上下文主要是整段简历原文，缺少明确的段落顺序结构。
+
+### 本次改动
+
+- 新增 `ResumeOutlineExtractor`，按常见中英文简历标题提取段落级顺序大纲，覆盖基本信息、教育经历、工作经历、项目经历、技能栈、自我评价和未归类内容。
+- `MaterialParseServiceImpl` 在保存 `resume_profiles` 时，将段落级顺序大纲写入 `structured_json`，每个段落包含 `order`、`sectionType`、`title` 和 `contentPreview`。
+- `MockInterviewServiceImpl` 生成下一问时，在 user prompt 中增加“简历顺序大纲”，让模型在即时 mock 面试中显式看到简历自上而下的结构。
+- 增加回归测试：
+  - 解析后 `resume_profiles.structured_json` 必须保存有序 `sections`。
+  - mock 提问传给 LLM 的 user prompt 必须包含“简历顺序大纲”，并保持教育、工作、项目、技能等段落顺序。
+
+### 验证
+
+- 先运行新增测试，确认修复前失败：
+  - `PersistenceIntegrationTest#parseResultIsStoredAndLoadedFromDatabase` 失败点是 `structured_json` 中没有 `sections`。
+  - `MockInterviewControllerTest#questionUserPromptIncludesResumeOutlineInResumeOrder` 失败点是 user prompt 中没有“简历顺序大纲”。
+- 实现后运行定向测试：
+
+```bash
+mvn -Dtest=PersistenceIntegrationTest#parseResultIsStoredAndLoadedFromDatabase test
+mvn -Dtest=MockInterviewControllerTest#questionUserPromptIncludesResumeOutlineInResumeOrder test
+```
+
+结果：两个定向测试均通过。
+
+### 后续注意
+
+- 当前实现是段落级顺序，不是完整的项目/经历条目级排序。后续独立题库生成落地时，需要把项目和经历拆成稳定条目，并写入 `interview_questions.source_order`。
+- 当前 mock 面试仍是即时 LLM 调用，没有后端 session 状态；“当前简历段落”和“追问轮次”的强约束需要在 mock session 持久化时继续实现。
+- Windows/PowerShell 下 Maven 日志仍存在中文显示乱码，属于 TODO P3 的编码治理问题，本次未扩大范围处理。
+
 ## 2026-05-24 - 完成数据持久化基础
 
 ### 背景

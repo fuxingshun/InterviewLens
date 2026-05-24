@@ -17,6 +17,7 @@ import com.interviewlens.mapper.MaterialFileMapper;
 import com.interviewlens.mapper.ResumeProfileMapper;
 import com.interviewlens.mapper.SourcePackageMapper;
 import com.interviewlens.parser.DocumentTextExtractor;
+import com.interviewlens.parser.ResumeOutlineExtractor;
 import com.interviewlens.parser.SourcePackageScanner;
 import com.interviewlens.service.FileStorageService;
 import com.interviewlens.service.InterviewTaskService;
@@ -40,6 +41,7 @@ public class MaterialParseServiceImpl implements MaterialParseService {
     private final MaterialService materialService;
     private final FileStorageService fileStorageService;
     private final DocumentTextExtractor documentTextExtractor;
+    private final ResumeOutlineExtractor resumeOutlineExtractor;
     private final SourcePackageScanner sourcePackageScanner;
     private final ResumeProfileMapper resumeProfileMapper;
     private final SourcePackageMapper sourcePackageMapper;
@@ -51,6 +53,7 @@ public class MaterialParseServiceImpl implements MaterialParseService {
             MaterialService materialService,
             FileStorageService fileStorageService,
             DocumentTextExtractor documentTextExtractor,
+            ResumeOutlineExtractor resumeOutlineExtractor,
             SourcePackageScanner sourcePackageScanner,
             ResumeProfileMapper resumeProfileMapper,
             SourcePackageMapper sourcePackageMapper,
@@ -61,6 +64,7 @@ public class MaterialParseServiceImpl implements MaterialParseService {
         this.materialService = materialService;
         this.fileStorageService = fileStorageService;
         this.documentTextExtractor = documentTextExtractor;
+        this.resumeOutlineExtractor = resumeOutlineExtractor;
         this.sourcePackageScanner = sourcePackageScanner;
         this.resumeProfileMapper = resumeProfileMapper;
         this.sourcePackageMapper = sourcePackageMapper;
@@ -156,7 +160,7 @@ public class MaterialParseServiceImpl implements MaterialParseService {
         resumeProfile.setTaskId(taskId);
         resumeProfile.setMaterialFileId(resumeResult.materialFileId());
         resumeProfile.setRawText(resumeResult.rawText());
-        resumeProfile.setStructuredJson("{}");
+        resumeProfile.setStructuredJson(writeJson(resumeOutlineExtractor.extract(resumeResult.rawText())));
         resumeProfile.setCorrectedJson("{}");
         resumeProfile.setTechKeywords("[]");
         resumeProfile.setProjectKeywords("[]");
@@ -199,9 +203,9 @@ public class MaterialParseServiceImpl implements MaterialParseService {
         }
     }
 
-    private String writeJson(List<String> values) {
+    private String writeJson(Object value) {
         try {
-            return objectMapper.writeValueAsString(values);
+            return objectMapper.writeValueAsString(value);
         } catch (JsonProcessingException exception) {
             throw BusinessException.badRequest("Could not serialize parse result");
         }
