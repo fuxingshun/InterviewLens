@@ -4,14 +4,19 @@ import { useRoute, useRouter } from 'vue-router'
 import {
   ArrowLeft,
   ChatLineRound,
-  Clock,
+  Download,
+  Loading,
   MagicStick,
   Tickets,
 } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
-import { generateQuestionBank, getQuestionBank } from '../api/question'
+import {
+  openQuestionBankGenerationStream,
+  questionBankMarkdownDownloadUrl,
+  startQuestionBankGeneration,
+} from '../api/question'
 import { getTask } from '../api/task'
-import type { QuestionBankGroup } from '../types/question'
+import type { QuestionBankGenerationEvent } from '../types/question'
 import type { InterviewTask } from '../types/task'
 
 const route = useRoute()
@@ -19,18 +24,16 @@ const router = useRouter()
 const taskId = computed(() => String(route.query.taskId ?? ''))
 
 const task = ref<InterviewTask | null>(null)
-const groups = ref<QuestionBankGroup[]>([])
 const isLoading = ref(false)
 const isGenerating = ref(false)
 const isLongRunning = ref(false)
+const generationProgress = ref(0)
+const generationMessage = ref('')
+const downloadUrl = ref('')
+const downloadFileName = ref('')
 let longRunningTimer: number | undefined
-
-const totalQuestionCount = computed(() => groups.value.reduce((sum, group) => sum + group.items.length, 0))
-const questionItems = computed(() => groups.value.flatMap((group) => group.items))
-const generateButtonText = computed(() => {
-  if (isGenerating.value) return '生成中...'
-  return totalQuestionCount.value ? '继续生成 3 道' : '生成独立题库'
-})
+let generationSource: EventSource | undefined
+let currentJobId = ''
 
 onMounted(async () => {
   if (!taskId.value) {
@@ -38,19 +41,20 @@ onMounted(async () => {
     await router.replace({ name: 'upload' })
     return
   }
-  await loadQuestionBank()
+  await loadTask()
 })
 
-onUnmounted(() => clearLongRunningTimer())
+onUnmounted(() => {
+  clearLongRunningTimer()
+  closeGenerationSource()
+})
 
-async function loadQuestionBank() {
+async function loadTask() {
   isLoading.value = true
   try {
-    const [taskData, bankData] = await Promise.all([getTask(taskId.value), getQuestionBank(taskId.value)])
-    task.value = taskData
-    groups.value = bankData
+    task.value = await getTask(taskId.value)
   } catch (error) {
-    ElMessage.error(resolveError(error, '题库读取失败'))
+    ElMessage.error(resolveError(error, '任务读取失败'))
   } finally {
     isLoading.value = false
   }
@@ -60,20 +64,32 @@ async function handleGenerateQuestionBank() {
   if (!taskId.value || isGenerating.value) return
   isGenerating.value = true
   isLongRunning.value = false
+  generationProgress.value = 1
+  generationMessage.value = 'Markdown 题库生成任务启动中...'
+  downloadUrl.value = ''
+  downloadFileName.value = ''
+  currentJobId = ''
   clearLongRunningTimer()
+  closeGenerationSource()
   longRunningTimer = window.setTimeout(() => {
     isLongRunning.value = true
   }, 20000)
-  const hadQuestions = totalQuestionCount.value > 0
+
   try {
-    groups.value = await generateQuestionBank(taskId.value, { count: 3 })
-    ElMessage.success(hadQuestions ? '已追加题目和答案' : '独立题库已生成')
+    const job = await startQuestionBankGeneration(taskId.value, { count: 15 })
+    currentJobId = job.jobId
+    generationSource = openQuestionBankGenerationStream(taskId.value, job.jobId)
+    generationSource.addEventListener('progress', (message) => {
+      handleGenerationEvent(message as MessageEvent<string>)
+    })
+    generationSource.onerror = () => {
+      if (!isGenerating.value) return
+      ElMessage.error('题库生成连接中断，请重新生成或稍后重试')
+      finishGeneration()
+    }
   } catch (error) {
     ElMessage.error(resolveError(error, '题库生成失败'))
-  } finally {
-    isGenerating.value = false
-    isLongRunning.value = false
-    clearLongRunningTimer()
+    finishGeneration()
   }
 }
 
@@ -87,6 +103,38 @@ function clearLongRunningTimer() {
     window.clearTimeout(longRunningTimer)
     longRunningTimer = undefined
   }
+}
+
+function closeGenerationSource() {
+  if (generationSource) {
+    generationSource.close()
+    generationSource = undefined
+  }
+}
+
+function handleGenerationEvent(message: MessageEvent<string>) {
+  const event = JSON.parse(message.data) as QuestionBankGenerationEvent
+  generationProgress.value = event.progress
+  generationMessage.value = event.message
+
+  if (event.status === 'COMPLETED') {
+    const jobId = event.jobId || currentJobId
+    downloadUrl.value = questionBankMarkdownDownloadUrl(taskId.value, jobId)
+    downloadFileName.value = event.fileName || 'interview-question-bank.md'
+    ElMessage.success('Markdown 题库已生成')
+    finishGeneration()
+  }
+  if (event.status === 'FAILED') {
+    ElMessage.error(event.message || '题库生成失败')
+    finishGeneration()
+  }
+}
+
+function finishGeneration() {
+  isGenerating.value = false
+  isLongRunning.value = false
+  clearLongRunningTimer()
+  closeGenerationSource()
 }
 
 function resolveError(error: unknown, fallback: string) {
@@ -120,45 +168,50 @@ function resolveError(error: unknown, fallback: string) {
     <main class="bank-main">
       <section class="bank-hero">
         <div>
-          <p class="eyebrow">独立题库</p>
-          <h1>{{ task?.taskName ?? '面试复习题库' }}</h1>
-          <p>按简历顺序生成问题和参考答案，用于独立复习；模拟面试是平级入口，不依赖本页作为前置流程。</p>
+          <p class="eyebrow">Markdown 题库</p>
+          <h1>{{ task?.taskName ?? '面试问题与参考答案' }}</h1>
+          <p>一次生成 15 道针对简历和项目源码的面试问题与参考答案，完成后下载 Markdown 文件。</p>
         </div>
-        <button class="generate-action" type="button" :disabled="isGenerating" @click="handleGenerateQuestionBank">
+        <button class="generate-action" type="button" :disabled="isGenerating || isLoading" @click="handleGenerateQuestionBank">
           <el-icon><MagicStick /></el-icon>
-          {{ generateButtonText }}
+          {{ isGenerating ? '生成中...' : '生成题库文件' }}
         </button>
       </section>
 
-      <section v-if="isGenerating" class="generation-status" aria-live="polite">
-        <span class="status-icon"><el-icon><Clock /></el-icon></span>
-        <div>
-          <strong>正在生成独立题库</strong>
-          <p v-if="!isLongRunning">正在生成题目并同步生成参考答案，通常需要 30 秒到 2 分钟。</p>
-          <p v-else>模型仍在生成中，请不要刷新页面。材料越长、答案越完整，等待时间会越久。</p>
+      <section class="generator-panel" aria-live="polite">
+        <div class="loader-zone" :class="{ active: isGenerating, done: downloadUrl }">
+          <span class="loader-ring">
+            <el-icon v-if="isGenerating"><Loading /></el-icon>
+            <el-icon v-else-if="downloadUrl"><Download /></el-icon>
+            <el-icon v-else><MagicStick /></el-icon>
+          </span>
+          <div>
+            <strong v-if="isGenerating">正在生成 Markdown 题库</strong>
+            <strong v-else-if="downloadUrl">题库文件已生成</strong>
+            <strong v-else>等待生成</strong>
+            <p v-if="isGenerating">{{ generationMessage || '正在生成问题和参考答案。' }}</p>
+            <p v-else-if="downloadUrl">{{ downloadFileName }}</p>
+            <p v-else>点击生成后，页面只保留下载入口，不在网站内展示题目和答案。</p>
+          </div>
+        </div>
+
+        <el-progress v-if="isGenerating" :percentage="generationProgress" />
+        <p v-if="isGenerating && isLongRunning" class="muted-line">模型仍在生成中，请不要刷新页面。</p>
+
+        <div class="download-actions">
+          <a
+            v-if="downloadUrl"
+            class="download-action"
+            :href="downloadUrl"
+            :download="downloadFileName"
+          >
+            <el-icon><Download /></el-icon>
+            下载 Markdown
+          </a>
         </div>
       </section>
 
-      <section v-if="isLoading" class="empty-state">正在读取独立题库...</section>
-      <section v-else-if="!groups.length" class="empty-state">
-        <strong>还没有独立题库</strong>
-        <span>点击“生成独立题库”后，会同步生成题目和参考答案。</span>
-      </section>
-
-      <section v-else class="bank-document">
-        <article class="bank-group">
-          <div v-for="(item, index) in questionItems" :key="item.question.id" class="qa-block">
-            <h2>问题 {{ index + 1 }}：{{ item.question.questionText }}</h2>
-            <div class="answer-block">
-              <strong class="answer-label">参考答案：</strong>
-              <div v-if="item.answer" class="answer-body">
-                <p>{{ item.answer.directAnswer }}</p>
-              </div>
-              <p v-else class="missing-answer">答案尚未生成，可再次点击继续生成补齐。</p>
-            </div>
-          </div>
-        </article>
-      </section>
+      <section v-if="isLoading" class="empty-state">正在读取任务...</section>
     </main>
   </div>
 </template>
@@ -175,7 +228,8 @@ function resolveError(error: unknown, fallback: string) {
 .header-actions,
 .ghost-action,
 .primary-action,
-.generate-action {
+.generate-action,
+.download-action {
   display: flex;
   align-items: center;
 }
@@ -214,12 +268,14 @@ button {
 
 .ghost-action,
 .primary-action,
-.generate-action {
+.generate-action,
+.download-action {
   gap: 8px;
   border: 0;
-  border-radius: 999px;
+  border-radius: 8px;
   cursor: pointer;
   font-weight: 750;
+  text-decoration: none;
 }
 
 .ghost-action {
@@ -229,7 +285,8 @@ button {
 }
 
 .primary-action,
-.generate-action {
+.generate-action,
+.download-action {
   background: var(--figma-primary);
   color: var(--figma-primary-foreground);
   padding: 10px 16px;
@@ -242,7 +299,7 @@ button {
 }
 
 .bank-main {
-  width: min(1040px, 100%);
+  width: min(960px, 100%);
   margin: 0 auto;
   padding: 28px 24px 56px;
 }
@@ -270,122 +327,93 @@ button {
 }
 
 .bank-hero p {
-  max-width: 760px;
+  max-width: 680px;
   margin: 10px 0 0;
   color: var(--figma-muted-foreground);
 }
 
-.generation-status {
-  display: grid;
-  grid-template-columns: 44px minmax(0, 1fr);
-  gap: 14px;
-  align-items: center;
-  border: 1px solid #99f6e4;
+.generator-panel {
+  border: 1px solid var(--figma-border);
   border-radius: 8px;
-  background: #f0fdfa;
-  color: #134e4a;
-  margin: 22px 0;
-  padding: 16px;
+  background: #ffffff;
+  margin-top: 24px;
+  padding: 22px;
 }
 
-.status-icon {
+.loader-zone {
   display: grid;
-  width: 44px;
-  height: 44px;
+  grid-template-columns: 56px minmax(0, 1fr);
+  gap: 16px;
+  align-items: center;
+}
+
+.loader-ring {
+  display: grid;
+  width: 56px;
+  height: 56px;
   place-items: center;
-  border-radius: 8px;
-  background: #ccfbf1;
+  border: 2px solid #d1d5db;
+  border-radius: 999px;
   color: #0f766e;
   font-size: 24px;
 }
 
-.status-icon .el-icon {
-  animation: status-pulse 1.3s ease-in-out infinite;
+.loader-zone.active .loader-ring {
+  border-color: #99f6e4;
+  border-top-color: #0f766e;
+  animation: spin 1s linear infinite;
 }
 
-.generation-status strong {
+.loader-zone.done .loader-ring {
+  border-color: #0f766e;
+  background: #f0fdfa;
+}
+
+.loader-zone strong {
   display: block;
+  font-size: 17px;
   margin-bottom: 4px;
-  font-size: 16px;
 }
 
-.generation-status p {
+.loader-zone p,
+.muted-line {
   margin: 0;
-  color: #0f766e;
-  line-height: 1.6;
-}
-
-@keyframes status-pulse {
-  0%,
-  100% {
-    opacity: 0.5;
-    transform: scale(0.96);
-  }
-  50% {
-    opacity: 1;
-    transform: scale(1.04);
-  }
-}
-
-.bank-document {
-  border: 1px solid var(--figma-border);
-  border-radius: 8px;
-  background: #ffffff;
-  padding: 24px;
-}
-
-.qa-block {
-  border-bottom: 1px solid rgba(0, 0, 0, 0.22);
-  padding: 0 0 18px;
-}
-
-.qa-block + .qa-block {
-  margin-top: 18px;
-}
-
-.qa-block h2 {
-  margin: 0 0 12px;
-  font-size: 15px;
-  line-height: 1.65;
-}
-
-.answer-label,
-.answer-body strong {
-  display: block;
-  margin: 0 0 8px;
-  color: #4b5563;
-}
-
-.answer-body p,
-.missing-answer {
-  margin: 0 0 12px;
-  color: #374151;
-  line-height: 1.8;
-  white-space: pre-wrap;
-}
-
-.missing-answer {
   color: var(--figma-muted-foreground);
+  line-height: 1.7;
+}
+
+.generator-panel :deep(.el-progress) {
+  margin-top: 16px;
+}
+
+.muted-line {
+  margin-top: 8px;
+}
+
+.download-actions {
+  display: flex;
+  justify-content: flex-start;
+  margin-top: 18px;
 }
 
 .empty-state {
   display: flex;
-  min-height: 300px;
+  min-height: 180px;
   align-items: center;
   justify-content: center;
-  flex-direction: column;
-  gap: 8px;
   border: 1px solid var(--figma-border);
   border-radius: 8px;
   background: #ffffff;
   color: var(--figma-muted-foreground);
+  margin-top: 20px;
   padding: 32px;
   text-align: center;
 }
 
-.empty-state strong {
-  color: var(--figma-foreground);
-  font-size: 18px;
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 @media (max-width: 840px) {

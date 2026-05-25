@@ -5,6 +5,7 @@ import com.interviewlens.parser.ResumeOutlineExtractor.ResumeItem;
 import com.interviewlens.parser.ResumeOutlineExtractor.ResumeOutline;
 import com.interviewlens.parser.ResumeOutlineExtractor.ResumeSection;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
@@ -78,6 +79,9 @@ public class ResumeInterviewProgressPlanner {
             return topics;
         }
         for (ResumeSection section : outline.sections()) {
+            if (!isInterviewFocusSection(section.sectionType())) {
+                continue;
+            }
             if (section.items() != null && !section.items().isEmpty()) {
                 for (ResumeItem item : section.items()) {
                     topics.add(new ResumeTopic(
@@ -98,7 +102,24 @@ public class ResumeInterviewProgressPlanner {
                 ));
             }
         }
-        return topics;
+        return topics.stream()
+                .sorted(Comparator.comparingInt(ResumeInterviewProgressPlanner::topicPriority))
+                .toList();
+    }
+
+    private static boolean isInterviewFocusSection(String sectionType) {
+        return "SKILLS".equals(sectionType)
+                || "WORK_EXPERIENCE".equals(sectionType)
+                || "PROJECT_EXPERIENCE".equals(sectionType);
+    }
+
+    private static int topicPriority(ResumeTopic topic) {
+        return switch (topic.sectionType()) {
+            case "SKILLS" -> 0;
+            case "WORK_EXPERIENCE" -> 1;
+            case "PROJECT_EXPERIENCE" -> 2;
+            default -> 3;
+        };
     }
 
     private static int countUserAnswers(List<ConversationMessageRequest> messages) {

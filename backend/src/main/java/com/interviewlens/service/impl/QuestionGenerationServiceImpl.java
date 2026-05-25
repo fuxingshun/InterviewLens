@@ -16,7 +16,7 @@ import com.interviewlens.entity.ReferenceAnswer;
 import com.interviewlens.llm.LlmClient;
 import com.interviewlens.mapper.InterviewQuestionMapper;
 import com.interviewlens.mapper.ReferenceAnswerMapper;
-import com.interviewlens.parser.ResumeOutlineExtractor;
+import com.interviewlens.parser.ResumeQuestionFocusExtractor;
 import com.interviewlens.service.MaterialParseService;
 import com.interviewlens.service.PromptTemplateService;
 import com.interviewlens.service.QuestionGenerationService;
@@ -31,13 +31,12 @@ import org.springframework.util.StringUtils;
 @Service
 public class QuestionGenerationServiceImpl implements QuestionGenerationService {
 
-    private static final int MAX_RESUME_CONTEXT_CHARS = 6000;
     private static final int MAX_JD_CONTEXT_CHARS = 3000;
     private static final int MAX_EXISTING_QUESTION_CONTEXT_CHARS = 2500;
     private static final String QUESTION_PROMPT = "question-generate-system.md";
 
     private final MaterialParseService materialParseService;
-    private final ResumeOutlineExtractor resumeOutlineExtractor;
+    private final ResumeQuestionFocusExtractor resumeQuestionFocusExtractor;
     private final PromptTemplateService promptTemplateService;
     private final LlmClient llmClient;
     private final InterviewQuestionMapper interviewQuestionMapper;
@@ -46,7 +45,7 @@ public class QuestionGenerationServiceImpl implements QuestionGenerationService 
 
     public QuestionGenerationServiceImpl(
             MaterialParseService materialParseService,
-            ResumeOutlineExtractor resumeOutlineExtractor,
+            ResumeQuestionFocusExtractor resumeQuestionFocusExtractor,
             PromptTemplateService promptTemplateService,
             LlmClient llmClient,
             InterviewQuestionMapper interviewQuestionMapper,
@@ -54,7 +53,7 @@ public class QuestionGenerationServiceImpl implements QuestionGenerationService 
             ObjectMapper objectMapper
     ) {
         this.materialParseService = materialParseService;
-        this.resumeOutlineExtractor = resumeOutlineExtractor;
+        this.resumeQuestionFocusExtractor = resumeQuestionFocusExtractor;
         this.promptTemplateService = promptTemplateService;
         this.llmClient = llmClient;
         this.interviewQuestionMapper = interviewQuestionMapper;
@@ -69,7 +68,7 @@ public class QuestionGenerationServiceImpl implements QuestionGenerationService 
         int count = request == null ? 3 : request.normalizedCount();
         List<InterviewQuestion> existingQuestions = loadExistingQuestions(taskId);
         String materialContext = buildMaterialContext(parseResult);
-        String resumeOutline = resumeOutlineExtractor.formatForPrompt(parseResult.resume().rawText());
+        String resumeOutline = resumeQuestionFocusExtractor.extractForPrompt(parseResult.resume().rawText());
         String userPrompt = buildQuestionPrompt(count, materialContext, resumeOutline, existingQuestions);
         String systemPrompt = promptTemplateService.load(QUESTION_PROMPT);
         GeneratedQuestionSet generated = generateStructuredQuestions(systemPrompt, userPrompt, count, materialContext, resumeOutline, existingQuestions);
@@ -178,7 +177,7 @@ public class QuestionGenerationServiceImpl implements QuestionGenerationService 
                 # 候选人材料
                 %s
 
-                # 简历顺序大纲
+                # 简历面试关注大纲（专业技能优先）
                 %s
 
                 请生成结构化题库 JSON。JSON 根对象必须包含 questions 数组。
@@ -215,7 +214,9 @@ public class QuestionGenerationServiceImpl implements QuestionGenerationService 
     private String buildMaterialContext(TaskParseResultResponse parseResult) {
         StringBuilder builder = new StringBuilder();
         builder.append("任务ID: ").append(parseResult.taskId()).append('\n');
-        builder.append("简历文本:\n").append(limit(parseResult.resume().rawText(), MAX_RESUME_CONTEXT_CHARS)).append("\n\n");
+        builder.append("简历出题关注内容（专业技能优先，已排除教育经历、获奖证书、校园经历、个人信息等低相关内容）:\n")
+                .append(resumeQuestionFocusExtractor.extractForPrompt(parseResult.resume().rawText()))
+                .append("\n\n");
         if (parseResult.jd() != null && StringUtils.hasText(parseResult.jd().rawText())) {
             builder.append("目标岗位 JD:\n")
                     .append(limit(parseResult.jd().rawText(), MAX_JD_CONTEXT_CHARS))

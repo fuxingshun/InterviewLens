@@ -14,6 +14,7 @@ import com.interviewlens.entity.ReferenceAnswer;
 import com.interviewlens.llm.LlmClient;
 import com.interviewlens.mapper.InterviewQuestionMapper;
 import com.interviewlens.mapper.ReferenceAnswerMapper;
+import com.interviewlens.parser.ResumeQuestionFocusExtractor;
 import com.interviewlens.service.AnswerGenerationService;
 import com.interviewlens.service.MaterialParseService;
 import com.interviewlens.service.PromptTemplateService;
@@ -26,10 +27,10 @@ import org.springframework.util.StringUtils;
 @Service
 public class AnswerGenerationServiceImpl implements AnswerGenerationService {
 
-    private static final int MAX_RESUME_CONTEXT_CHARS = 5000;
     private static final String ANSWER_PROMPT = "answer-generate-system.md";
 
     private final MaterialParseService materialParseService;
+    private final ResumeQuestionFocusExtractor resumeQuestionFocusExtractor;
     private final PromptTemplateService promptTemplateService;
     private final LlmClient llmClient;
     private final InterviewQuestionMapper interviewQuestionMapper;
@@ -38,6 +39,7 @@ public class AnswerGenerationServiceImpl implements AnswerGenerationService {
 
     public AnswerGenerationServiceImpl(
             MaterialParseService materialParseService,
+            ResumeQuestionFocusExtractor resumeQuestionFocusExtractor,
             PromptTemplateService promptTemplateService,
             LlmClient llmClient,
             InterviewQuestionMapper interviewQuestionMapper,
@@ -45,6 +47,7 @@ public class AnswerGenerationServiceImpl implements AnswerGenerationService {
             ObjectMapper objectMapper
     ) {
         this.materialParseService = materialParseService;
+        this.resumeQuestionFocusExtractor = resumeQuestionFocusExtractor;
         this.promptTemplateService = promptTemplateService;
         this.llmClient = llmClient;
         this.interviewQuestionMapper = interviewQuestionMapper;
@@ -115,7 +118,9 @@ public class AnswerGenerationServiceImpl implements AnswerGenerationService {
 
     private String buildMaterialContext(TaskParseResultResponse parseResult) {
         StringBuilder builder = new StringBuilder();
-        builder.append("简历文本:\n").append(limit(parseResult.resume().rawText(), MAX_RESUME_CONTEXT_CHARS)).append("\n\n");
+        builder.append("简历作答关注内容（专业技能优先，已排除教育经历、获奖证书、校园经历、个人信息等低相关内容）:\n")
+                .append(resumeQuestionFocusExtractor.extractForPrompt(parseResult.resume().rawText()))
+                .append("\n\n");
         if (parseResult.jd() != null && StringUtils.hasText(parseResult.jd().rawText())) {
             builder.append("目标岗位 JD:\n").append(limit(parseResult.jd().rawText(), 2500)).append("\n\n");
         }

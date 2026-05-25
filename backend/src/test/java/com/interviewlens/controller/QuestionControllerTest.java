@@ -22,7 +22,10 @@ import com.interviewlens.entity.ReferenceAnswer;
 import com.interviewlens.llm.LlmClient;
 import com.interviewlens.mapper.InterviewQuestionMapper;
 import com.interviewlens.mapper.ReferenceAnswerMapper;
+import com.interviewlens.service.GeneratedQuestionBankMarkdown;
 import com.interviewlens.service.MaterialParseService;
+import com.interviewlens.service.QuestionBankMarkdownService;
+import java.nio.file.Files;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
@@ -55,6 +58,9 @@ class QuestionControllerTest {
 
     @Autowired
     private ReferenceAnswerMapper referenceAnswerMapper;
+
+    @Autowired
+    private QuestionBankMarkdownService questionBankMarkdownService;
 
     @MockitoBean
     private MaterialParseService materialParseService;
@@ -106,7 +112,7 @@ class QuestionControllerTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
-                                  "count": 3
+                                  "count": 1
                                 }
                                 """))
                 .andExpect(status().isOk())
@@ -124,6 +130,111 @@ class QuestionControllerTest {
                 taskId
         );
         assertThat(storedCount).isEqualTo(2);
+    }
+
+    @Test
+    void questionPromptFocusesOnSkillsWorkAndProjectsInsteadOfEducationOrAwards() throws Exception {
+        String taskId = "task-question-focus";
+        when(materialParseService.getParseResult(taskId)).thenReturn(parseResultWithEducationAndAwards(taskId));
+        when(llmClient.generateJson(anyString(), anyString()))
+                .thenReturn("""
+                        {
+                          "questions": [
+                            {
+                              "title": "题库生成链路设计",
+                              "questionText": "你在智能面试系统中如何设计题库生成链路，并保证问题围绕项目经历而不是泛泛出题？",
+                              "questionType": "PROJECT",
+                              "difficulty": "MEDIUM",
+                              "sourceBasis": "RESUME",
+                              "competencyPoints": ["题库生成", "项目职责"],
+                              "followUpDirections": ["如何做上下文过滤", "如何验证出题质量"],
+                              "priority": "P0",
+                              "sourceOrder": 1
+                            }
+                          ]
+                        }
+                        """);
+
+        mockMvc.perform(post("/api/tasks/{taskId}/questions/generate", taskId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data[0].title").value("题库生成链路设计"));
+
+        ArgumentCaptor<String> systemPrompt = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<String> userPrompt = ArgumentCaptor.forClass(String.class);
+        verify(llmClient).generateJson(systemPrompt.capture(), userPrompt.capture());
+        assertThat(systemPrompt.getValue())
+                .contains("第一批题目至少 1 道必须直接围绕专业技能")
+                .contains("项目/工作解决什么问题 -> 最难点是什么 -> 为什么这样设计 -> 具体怎么实现");
+        String prompt = userPrompt.getValue();
+        assertThat(prompt)
+                .contains("简历出题关注内容", "专业技能", "工作经历", "项目经历", "Java", "Spring Boot", "题库生成链路")
+                .doesNotContain("清华大学", "国家奖学金", "优秀毕业生");
+        assertThat(prompt.indexOf("专业技能")).isLessThan(prompt.indexOf("工作经历"));
+        assertThat(prompt.indexOf("工作经历")).isLessThan(prompt.indexOf("项目经历"));
+    }
+
+    @Test
+    void questionPromptRecognizesPdfSkillHeadingVariants() throws Exception {
+        String taskId = "task-pdf-skill-heading";
+        when(materialParseService.getParseResult(taskId)).thenReturn(new TaskParseResultResponse(
+                taskId,
+                new ResumeParseResponse(
+                        "resume-pdf-skills",
+                        """
+                                专业技能 开发技术
+                                掌握 Java8~26 新特性，熟悉集合框架、反射、动态代理。
+                                掌握 Spring Boot3 + MyBatis-Plus，熟悉 Spring Cloud 微服务全家桶。
+                                熟悉 Redis 缓存中间件，实践过 Caffeine 多级缓存、分布式锁、缓存雪崩/穿透解决方案。
+
+                                AI应用开发
+                                熟悉 Spring AI、LangChain4j，独立开发过 RAG、工具调用、MCP、多 Agent 协作的企业级 AI 应用。
+                                掌握 Prompt 工程和优化技巧，能基于 PGVector 构建 RAG 知识库。
+
+                                项目经历
+                                AI 零代码应用生成平台，负责模型路由、代码生成链路和多轮对话记忆。
+                                """
+                ),
+                null,
+                List.of(),
+                Instant.now()
+        ));
+        when(llmClient.generateJson(anyString(), anyString()))
+                .thenReturn("""
+                        {
+                          "questions": [
+                            {
+                              "title": "AI 技能落地",
+                              "questionText": "你简历里的 Spring AI、LangChain4j、RAG 和 MCP 具体落在哪些项目能力里？",
+                              "questionType": "AI_APP",
+                              "difficulty": "MEDIUM",
+                              "sourceBasis": "RESUME",
+                              "competencyPoints": ["AI 应用开发", "项目关联"],
+                              "followUpDirections": ["继续追问 RAG 实现"],
+                              "priority": "P0",
+                              "sourceOrder": 1
+                            }
+                          ]
+                        }
+                        """);
+
+        mockMvc.perform(post("/api/tasks/{taskId}/questions/generate", taskId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "count": 1
+                                }
+                                """))
+                .andExpect(status().isOk());
+
+        ArgumentCaptor<String> userPrompt = ArgumentCaptor.forClass(String.class);
+        verify(llmClient).generateJson(anyString(), userPrompt.capture());
+        assertThat(userPrompt.getValue())
+                .contains("专业技能 开发技术", "Java8~26", "Spring Boot3", "Redis", "AI应用开发", "Spring AI", "LangChain4j", "MCP")
+                .contains("项目经历", "AI 零代码应用生成平台");
+        assertThat(userPrompt.getValue().indexOf("专业技能 开发技术"))
+                .isLessThan(userPrompt.getValue().indexOf("项目经历"));
     }
 
     @Test
@@ -166,7 +277,7 @@ class QuestionControllerTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
-                                  "count": 3
+                                  "count": 1
                                 }
                                 """))
                 .andExpect(status().isOk())
@@ -215,7 +326,7 @@ class QuestionControllerTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {
-                                  "count": 3
+                                  "count": 1
                                 }
                                 """))
                 .andExpect(status().isOk())
@@ -229,6 +340,118 @@ class QuestionControllerTest {
         );
         assertThat(answerCount).isEqualTo(1);
         verify(llmClient, times(2)).generateJson(anyString(), anyString());
+    }
+
+    @Test
+    void generatesMarkdownQuestionBankInOneLlmCallAndStoresFile() throws Exception {
+        String taskId = "task-question-bank-markdown";
+        when(materialParseService.getParseResult(taskId)).thenReturn(parseResult(taskId));
+        when(llmClient.generate(anyString(), anyString())).thenReturn(markdownQuestionBank(15));
+
+        GeneratedQuestionBankMarkdown markdown = questionBankMarkdownService.generateMarkdown(taskId, 15);
+
+        assertThat(markdown.fileName()).endsWith(".md");
+        assertThat(Files.exists(markdown.path())).isTrue();
+        String content = Files.readString(markdown.path());
+        assertThat(content)
+                .contains("# 📋 面试问题与参考答案")
+                .contains("**问题 15：")
+                .contains("**参考答案：**")
+                .contains("## 🎯 总结");
+        verify(llmClient, times(1)).generate(contains("Markdown 面试题库"), contains("一次性生成 15 道"));
+    }
+
+    @Test
+    void savesMarkdownQuestionBankWhenModelUsesLooseMarkers() throws Exception {
+        String taskId = "task-question-bank-markdown-loose";
+        when(materialParseService.getParseResult(taskId)).thenReturn(parseResult(taskId));
+        when(llmClient.generate(anyString(), anyString())).thenReturn(looseMarkdownQuestionBank(15));
+
+        GeneratedQuestionBankMarkdown markdown = questionBankMarkdownService.generateMarkdown(taskId, 15);
+
+        String content = Files.readString(markdown.path());
+        assertThat(content)
+                .contains("# 📋 面试问题与参考答案")
+                .contains("**问题 15：")
+                .contains("**参考答案：**")
+                .contains("## 🎯 总结");
+        verify(llmClient, times(1)).generate(anyString(), anyString());
+    }
+
+    @Test
+    void fillsQuestionBankUntilRequestedCountWhenModelReturnsTooFewQuestions() throws Exception {
+        String taskId = "task-question-bank-fill";
+        when(materialParseService.getParseResult(taskId)).thenReturn(parseResult(taskId));
+        when(llmClient.generateJson(anyString(), anyString()))
+                .thenReturn("""
+                        {
+                          "questions": [
+                            {
+                              "title": "专业技能使用场景",
+                              "questionText": "你简历里的 Java、Spring Boot 和 Redis 主要用在哪些项目场景里？",
+                              "questionType": "RESUME_DEEP_DIVE",
+                              "difficulty": "MEDIUM",
+                              "sourceBasis": "RESUME",
+                              "competencyPoints": ["专业技能", "项目关联"],
+                              "followUpDirections": ["继续追问具体模块"],
+                              "priority": "P0",
+                              "sourceOrder": 1
+                            }
+                          ]
+                        }
+                        """)
+                .thenReturn(answerJson("我会先说明这些技术栈主要落在秒杀系统里，再说明 Spring Boot 承载接口、Redis 做库存和限流、MySQL 保存订单。"))
+                .thenReturn("""
+                        {
+                          "questions": [
+                            {
+                              "title": "秒杀系统难点",
+                              "questionText": "这个秒杀系统最难的地方是什么？",
+                              "questionType": "PROJECT",
+                              "difficulty": "ADVANCED",
+                              "sourceBasis": "RESUME",
+                              "competencyPoints": ["项目难点"],
+                              "followUpDirections": ["继续追问一致性"],
+                              "priority": "P0",
+                              "sourceOrder": 2
+                            },
+                            {
+                              "title": "Redis 一致性设计",
+                              "questionText": "你为什么用 Redis 处理库存扣减，一致性怎么保证？",
+                              "questionType": "CACHE",
+                              "difficulty": "ADVANCED",
+                              "sourceBasis": "RESUME",
+                              "competencyPoints": ["Redis", "一致性"],
+                              "followUpDirections": ["继续追问失败补偿"],
+                              "priority": "P0",
+                              "sourceOrder": 3
+                            }
+                          ]
+                        }
+                        """)
+                .thenReturn(answerJson("我会把难点放在高并发下的库存正确性和接口保护上，重点说明限流、库存扣减和失败补偿。"))
+                .thenReturn(answerJson("我使用 Redis 是为了把高频库存判断前置，同时通过原子扣减、订单落库和补偿机制保证最终一致。"));
+
+        String response = mockMvc.perform(post("/api/tasks/{taskId}/question-bank/generate", taskId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "count": 3
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andReturn()
+                .getResponse()
+                .getContentAsString();
+
+        JsonNode items = objectMapper.readTree(response).path("data").get(0).path("items");
+        assertThat(items).hasSize(3);
+        Integer answerCount = jdbcTemplate.queryForObject(
+                "select count(*) from reference_answers",
+                Integer.class
+        );
+        assertThat(answerCount).isEqualTo(3);
+        verify(llmClient, times(5)).generateJson(anyString(), anyString());
     }
 
     @Test
@@ -266,7 +489,11 @@ class QuestionControllerTest {
 
         mockMvc.perform(post("/api/tasks/{taskId}/question-bank/generate", taskId)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{}"))
+                        .content("""
+                                {
+                                  "count": 1
+                                }
+                                """))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data[0].items[0].answer.directAnswer", containsString("限流目标")));
 
@@ -300,7 +527,11 @@ class QuestionControllerTest {
 
         mockMvc.perform(post("/api/tasks/{taskId}/question-bank/generate", taskId)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{}"))
+                        .content("""
+                                {
+                                  "count": 1
+                                }
+                                """))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data[0].items[0].answer.directAnswer", containsString("Redis 原子扣减")))
                 .andExpect(jsonPath("$.data[0].items[0].answer.caveats", containsString("模型未返回标准 JSON")));
@@ -341,7 +572,11 @@ class QuestionControllerTest {
 
         mockMvc.perform(post("/api/tasks/{taskId}/question-bank/generate", taskId)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{}"))
+                        .content("""
+                                {
+                                  "count": 1
+                                }
+                                """))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data[0].items[0].answer.directAnswer", containsString("门面模式统一对外入口")))
                 .andExpect(jsonPath("$.data[0].items[0].answer.directAnswer").value(org.hamcrest.Matchers.not(containsString("answerType"))));
@@ -421,6 +656,37 @@ class QuestionControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.question.id").value("q-detail"))
                 .andExpect(jsonPath("$.data.answer.projectRelation", containsString("库存扣减")));
+    }
+
+    @Test
+    void answerPromptUsesFocusedResumeContextInsteadOfEducationOrAwards() throws Exception {
+        String taskId = "task-answer-focus";
+        insertQuestion("q-answer-focus", taskId, "题库生成链路", "PROJECT", 1);
+        when(materialParseService.getParseResult(taskId)).thenReturn(parseResultWithEducationAndAwards(taskId));
+        when(llmClient.generateJson(anyString(), anyString()))
+                .thenReturn("""
+                        {
+                          "answerType": "MIXED",
+                          "directAnswer": "我在项目里主要负责题库生成链路，会先从简历中筛出专业技能、项目经历和主要工作，再结合源码摘要生成具体问题，避免围绕教育和获奖这类低相关内容出题。",
+                          "detailAnswer": "",
+                          "projectRelation": "对应智能面试系统的题库生成模块。",
+                          "caveats": "回答时不要泛泛说用了大模型，要说清上下文过滤和质量验证。"
+                        }
+                        """);
+
+        mockMvc.perform(post("/api/questions/{questionId}/answer/generate", "q-answer-focus"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.directAnswer", containsString("题库生成链路")));
+
+        ArgumentCaptor<String> systemPrompt = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<String> userPrompt = ArgumentCaptor.forClass(String.class);
+        verify(llmClient).generateJson(systemPrompt.capture(), userPrompt.capture());
+        assertThat(systemPrompt.getValue())
+                .contains("directAnswer 必须拆成 2 到 4 个短段落")
+                .contains("`\\n\\n`");
+        assertThat(userPrompt.getValue())
+                .contains("简历作答关注内容", "专业技能", "工作经历", "项目经历", "题库生成链路")
+                .doesNotContain("清华大学", "国家奖学金", "优秀毕业生");
     }
 
     @Test
@@ -517,6 +783,109 @@ class QuestionControllerTest {
                         1,
                         List.of("pom.xml", "src/main/java/com/demo/OrderService.java"),
                         List.of("Sensitive file skipped: .env")
+                )),
+                Instant.now()
+        );
+    }
+
+    private static String answerJson(String directAnswer) {
+        return """
+                {
+                  "answerType": "MIXED",
+                  "directAnswer": "%s",
+                  "detailAnswer": "",
+                  "projectRelation": "",
+                  "caveats": ""
+                }
+                """.formatted(directAnswer);
+    }
+
+    private static String markdownQuestionBank(int count) {
+        StringBuilder builder = new StringBuilder();
+        builder.append("""
+                ---
+
+                # 📋 面试问题与参考答案
+
+                ## 一、Java 基础与核心技术
+
+                """);
+        for (int index = 1; index <= count; index++) {
+            builder.append("**问题 ")
+                    .append(index)
+                    .append("：你在秒杀系统中如何处理第 ")
+                    .append(index)
+                    .append(" 个核心技术点？**\n\n")
+                    .append("**参考答案：**\n\n")
+                    .append("我会结合秒杀系统说明这个技术点的使用场景、关键实现和风险边界。\n\n")
+                    .append("---\n\n");
+            if (index == 5) {
+                builder.append("## 二、Spring 框架与微服务\n\n");
+            }
+            if (index == 10) {
+                builder.append("## 三、系统设计与开放性思考\n\n");
+            }
+        }
+        builder.append("""
+                ## 🎯 总结
+
+                以上是针对你简历和项目源码的 15 个面试问题和参考答案，覆盖 Java 基础、Spring 框架、缓存优化、项目难点和开放性思考。
+                """);
+        return builder.toString();
+    }
+
+    private static String looseMarkdownQuestionBank(int count) {
+        StringBuilder builder = new StringBuilder();
+        builder.append("""
+                ## 一、项目源码与技术实现
+
+                """);
+        for (int index = 1; index <= count; index++) {
+            builder.append("### Q")
+                    .append(index)
+                    .append(": 你在项目中如何解释第 ")
+                    .append(index)
+                    .append(" 个核心实现？\n\n")
+                    .append("答案：\n\n")
+                    .append("我会结合源码结构、业务目标和关键边界说明这个实现，并准备具体代码路径作为面试支撑。\n\n")
+                    .append("---\n\n");
+        }
+        return builder.toString();
+    }
+
+    private static TaskParseResultResponse parseResultWithEducationAndAwards(String taskId) {
+        return new TaskParseResultResponse(
+                taskId,
+                new ResumeParseResponse(
+                        "resume-focus",
+                        """
+                                基本信息
+                                张三，电话 13800000000
+
+                                教育经历
+                                清华大学 软件工程 本科 GPA 3.9
+
+                                获奖经历
+                                国家奖学金，优秀毕业生
+
+                                专业技能
+                                Java, Spring Boot, Redis, MySQL, RAG, Prompt 工程
+
+                                工作经历
+                                AI 应用开发实习，负责模型调用封装、提示词模板和异步任务状态管理。
+
+                                项目经历
+                                智能面试系统，负责题库生成链路、参考答案生成、JSON 结构化解析和兜底策略。
+                                """
+                ),
+                null,
+                List.of(new SourcePackageParseResponse(
+                        UUID.randomUUID().toString(),
+                        "interview-lens",
+                        6,
+                        0,
+                        List.of("backend/src/main/java/com/interviewlens/service/impl/QuestionGenerationServiceImpl.java"),
+                        List.of()
                 )),
                 Instant.now()
         );

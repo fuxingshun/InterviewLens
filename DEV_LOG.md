@@ -1,5 +1,140 @@
 # DEV_LOG
 
+## 2026-05-25 - 修复 Markdown 题库格式校验过严
+
+### 背景
+
+实际生成时模型可能会把题目标记写成 `Q1:` / `Question 1:`，或把“参考答案：”写成“答案：”“参考回答：”。旧实现只接受完全匹配的“问题 N：”和“参考答案：”，导致内容可用但被判定为格式不合格，前端提示“模型未返回符合格式的 Markdown 题库，请重试”。
+
+### 本次改动
+
+- 放宽 `QuestionBankMarkdownServiceImpl` 的 Markdown 识别规则，兼容 `问题 N`、`Q N`、`Question N` 以及“参考答案/参考回答/答案/Answer”。
+- 生成文件前增加本地规范化兜底：
+  - 自动把 `Q1:` / `Question 1:` 规范成 `**问题 1：...**`。
+  - 自动把“答案：”“参考回答：”规范成 `**参考答案：**`。
+  - 缺少标准标题时补 `# 📋 面试问题与参考答案`。
+  - 缺少总结时补 `## 🎯 总结`。
+- 如果模型两轮后仍未完全达到 15 道的标准格式，但已有可用 Markdown 内容，会先保存文件并在文件末尾追加“生成质量提示”，避免页面直接失败。
+- `QuestionControllerTest` 新增非标准标记回归测试，覆盖模型返回 `Q1:` + `答案：` 时仍能生成可下载 Markdown。
+
+### 验证
+
+```bash
+mvn -Dtest=QuestionControllerTest test
+```
+
+结果：题库控制器 18 个测试通过。
+
+## 2026-05-25 - 题库生成改为 Markdown 文件下载
+
+### 背景
+
+独立题库页此前会在网站内持续展示“问题 + 参考答案”，并复用小批次追加逻辑：先生成题目，再逐题生成答案。这个流程适合题库入库和页面阅读，但用户当前目标是更轻量的下载型题库：点击一个按钮后生成一份 Markdown 文件，里面包含针对整份简历和项目源码包的 15 个问题与参考答案，页面只显示生成中的圆圈加载和完成后的下载入口。
+
+性能上，旧链路生成 15 道题通常会变成“多轮题目生成 + 逐题答案生成”，模型调用次数偏多。新需求优先追求速度，因此本次改为一次性生成完整 Markdown，格式不合格时最多再修复一次。
+
+### 本次改动
+
+- 新增 `QuestionBankMarkdownService` 和 `QuestionBankMarkdownServiceImpl`：
+  - 基于解析后的简历聚焦内容、源码摘要和可选 JD 拼装压缩上下文。
+  - 单次调用 `LlmClient.generate` 直接生成完整 Markdown 题库，默认 15 道题和参考答案。
+  - 对 Markdown 做轻量校验：必须包含“面试问题与参考答案”、足够数量的“问题 N：”、足够数量的“参考答案：”以及总结。
+  - 首次格式不合格时最多再发起 1 次修复调用。
+  - 生成结果保存到 `storage/generated/{taskId}/interview-question-bank-*.md`。
+- 新增 Prompt 模板 `question-bank-markdown-system.md`，约束输出格式接近用户截图：
+  - `# 📋 面试问题与参考答案`
+  - 按技术主题分组。
+  - 每题使用 `**问题 N：...**` 和 `**参考答案：**`。
+  - 题目之间使用 `---`。
+  - 最后输出 `## 🎯 总结`。
+- 调整题库后台 job：
+  - `POST /api/tasks/{taskId}/question-bank/generation-jobs` 现在启动 Markdown 题库生成任务。
+  - `GET /api/tasks/{taskId}/question-bank/generation-stream/{jobId}` 返回阶段、进度、下载 URL 和文件名。
+  - 新增 `GET /api/tasks/{taskId}/question-bank/markdown-download/{jobId}` 下载生成的 Markdown 文件。
+- `QuestionBank.vue` 改为文件生成/下载页面：
+  - 不再在网站内展示题目和答案正文。
+  - 点击“生成题库文件”后显示圆圈 loading 和进度文案。
+  - 生成完成后只显示“下载 Markdown”。
+  - 仍保留“解析结果”和“模拟面试”入口。
+- `frontend/src/api/question.ts` 和 `frontend/src/types/question.ts` 增加 Markdown 下载链接所需字段和 URL 拼装。
+- `QuestionControllerTest` 新增回归测试，验证 Markdown 题库可以通过一次 LLM 调用生成、保存为 `.md` 文件，并包含标题、问题 15、参考答案和总结。
+
+### 验证
+
+```bash
+mvn -Dtest=QuestionControllerTest test
+mvn test
+npm.cmd run build
+```
+
+结果：题库控制器 17 个测试通过；后端完整测试 50 个通过；前端构建通过。前端构建仍有既有的 `@vueuse/core` Rolldown pure annotation 警告和 chunk size 警告，未影响产物生成。
+
+## 2026-05-25 - 优化题库出题质量和关注范围
+
+### 背景
+
+当前独立题库已经支持按简历顺序追加生成题目和参考答案，但题库生成上下文仍会把完整简历文本和完整简历大纲传给模型。这样模型虽然被 prompt 要求优先围绕项目和技能出题，但仍可能被教育经历、获奖经历、证书、校园经历、自我评价等低相关内容干扰，导致题目偏离“专业技能、项目相关经历和主要工作”的准备目标。
+
+补充反馈中发现，过滤低相关内容后仍存在两个体验问题：如果简历中项目经历排在专业技能前，模型容易直接从项目开始面试；参考答案也容易输出为一整段长文本，不像真实面试问答中按短段落表达。
+
+继续使用真实 PDF 简历截图排查后，又发现三个体验问题：
+
+- `专业技能` 标题在 PDF 解析后可能不是单独一行，例如会变成“专业技能 开发技术”，导致原来的精确标题识别漏掉技能区。
+- 用户点击“继续生成 3 道”时，模型如果只返回 1 道题或返回重复题，服务端会保留这 1 道并结束，用户看到的结果和按钮预期不一致。
+- 独立题库生成仍是同步串行请求，需要等题目和所有答案都生成完才返回，长时间只有“生成中”状态。
+
+### 本次改动
+
+- 新增 `ResumeQuestionFocusExtractor`，专门为题库生成、答案生成和文本模拟面试提问/参考回答提取聚焦简历上下文：
+  - 保留专业技能、技术栈、工作/实习经历、项目经历、主要工作职责等内容。
+  - 排除基本信息、教育经历、获奖经历、奖学金、证书、校园经历、自我评价等低相关内容。
+  - 对未归类内容仅在明显包含项目、技术栈、职责、实现、优化、AI/RAG/Agent 等关键词时才纳入。
+- `QuestionGenerationServiceImpl` 改为使用聚焦简历上下文，并且“简历顺序大纲”也使用同一份过滤后的内容，避免教育和获奖内容通过大纲重新进入 LLM prompt。
+- `AnswerGenerationServiceImpl` 改为使用聚焦简历上下文生成参考答案，避免答案引用教育、获奖、证书或个人信息。
+- `MockInterviewServiceImpl` 的下一问和 answer draft 也改为使用聚焦简历上下文，避免 1v1 模拟面试从教育、获奖、证书、校园或个人信息切入。
+- `ResumeInterviewProgressPlanner` 只把技能、工作/实习经历和项目经历纳入模拟面试推进主题，跳过教育、获奖、证书等低相关段落。
+- `ResumeOutlineExtractor` 增加获奖、证书、校园经历等标题识别，避免这些段落混入前一个可出题段落。
+- 收紧 `question-generate-system.md`：
+  - 明确只围绕专业技能、技术栈、工作/实习经历、项目经历、主要职责、源码摘要和 JD 技能/职责匹配点出题。
+  - 明确禁止围绕教育、学校、GPA、获奖、证书、校园、个人信息等内容出题。
+- 收紧 `answer-generate-system.md`：
+  - 明确回答依据只来自技能、项目、工作职责、源码摘要和 JD 匹配点。
+  - 偏泛题目也要主动落回项目模块、主要职责或技术实现。
+- 收紧 `mock-interview-question-system.md` 和 `mock-interview-answer-system.md`，让文本 1v1 模拟面试遵循同样的关注范围。
+- `QuestionControllerTest` 和 `MockInterviewControllerTest` 新增回归测试，验证题库、参考答案、mock 提问和 answer draft 传给 LLM 的 user prompt 会保留技能/工作/项目内容，并排除具体学校和获奖信息。
+- `ResumeQuestionFocusExtractor` 的输出顺序调整为专业技能优先，其后是工作/实习经历、项目经历和少量可用未归类技术内容，避免模型忽略专业技能板块。
+- `ResumeInterviewProgressPlanner` 的 mock 面试主题推进也改为专业技能优先，开场或新主题优先从技术栈使用场景切入，再落到项目和工作职责。
+- `question-generate-system.md` 新增真实面试式问题链约束：技能使用场景 -> 项目/工作解决的问题 -> 最难点 -> 设计原因 -> 具体实现 -> 风险、边界或优化。
+- `answer-generate-system.md` 和 `mock-interview-answer-system.md` 要求参考答案拆成 2 到 4 个短段落，段落之间用空行或 `\n\n` 分隔，避免输出一整段长答案。
+- `QuestionBank.vue` 按空行拆分 `directAnswer`，在独立题库页以多个短段落展示参考答案。
+- 回归测试补充验证专业技能在 prompt 中排在工作/项目之前，并验证题库和 mock answer prompt 都包含短段落答案要求。
+- `ResumeQuestionFocusExtractor` 增强标题识别：
+  - 支持 `专业技能 开发技术` 这类 PDF 解析后的组合标题。
+  - 支持 `开发技术`、`AI应用开发`、`AI 开发` 等技能区小标题。
+  - 收紧容易误伤正文的别名，避免把工作经历中的“后端开发”误判为技能标题。
+- `QuestionBankServiceImpl` 改为按本轮目标数量补题：
+  - 请求生成 3 道时，如果模型第一轮只返回 1 道，会继续请求剩余 2 道。
+  - 每轮带上已有题目，继续复用标题+正文指纹去重。
+  - 如果补题阶段失败但前面已有可用题，会保留部分结果并通过进度事件说明“部分完成”，不再直接丢掉已生成内容。
+- 新增题库生成任务级 SSE：
+  - `POST /api/tasks/{taskId}/question-bank/generation-jobs` 创建后台生成任务。
+  - `GET /api/tasks/{taskId}/question-bank/generation-stream/{jobId}` 通过 `SseEmitter` 推送生成进度。
+  - 事件包含状态、阶段、进度、提示文案和当前题库快照。
+- `QuestionBank.vue` 改为使用后台 job + EventSource：
+  - 生成过程中显示真实阶段和进度条。
+  - 已保存题目和答案会随 SSE 事件逐步出现在页面上。
+  - SSE 失败时提示连接中断，并保留已保存结果。
+
+### 验证
+
+```bash
+mvn -Dtest=QuestionControllerTest test
+mvn test
+npm.cmd run build
+```
+
+结果：题库控制器 16 个测试通过；mock 面试控制器 15 个测试通过；后端完整测试 49 个通过；前端构建通过。直接执行 `npm run build` 会被当前 PowerShell 执行策略拦截 `npm.ps1`，已改用 `npm.cmd run build` 验证。前端构建仍有既有的 `@vueuse/core` Rolldown pure annotation 警告和 chunk size 警告，未影响产物生成。
+
 ## 2026-05-24 - 完成按简历顺序推进题目
 
 ### 背景

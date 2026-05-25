@@ -61,3 +61,20 @@ export interface QuestionBankGroup {
 export interface QuestionGenerateOptions {
   count?: number
 }
+
+export interface QuestionBankGenerationJob {
+  jobId: string
+}
+
+export interface QuestionBankGenerationEvent {
+  jobId: string
+  taskId: string
+  status: 'RUNNING' | 'COMPLETED' | 'PARTIAL_COMPLETED' | 'FAILED'
+  progress: number
+  stage: string
+  message: string
+  questionBank: QuestionBankGroup[]
+  downloadUrl?: string | null
+  fileName?: string | null
+  updatedAt: string
+}

@@ -9,6 +9,7 @@ import com.interviewlens.dto.response.SourcePackageParseResponse;
 import com.interviewlens.dto.response.TaskParseResultResponse;
 import com.interviewlens.llm.LlmClient;
 import com.interviewlens.parser.ResumeOutlineExtractor;
+import com.interviewlens.parser.ResumeQuestionFocusExtractor;
 import com.interviewlens.service.MaterialParseService;
 import com.interviewlens.service.MockInterviewService;
 import com.interviewlens.service.PromptTemplateService;
@@ -21,13 +22,13 @@ import org.springframework.util.StringUtils;
 @Service
 public class MockInterviewServiceImpl implements MockInterviewService {
 
-    private static final int MAX_RESUME_CONTEXT_CHARS = 6000;
     private static final int MAX_CONVERSATION_CHARS = 4000;
     private static final String QUESTION_PROMPT = "mock-interview-question-system.md";
     private static final String ANSWER_PROMPT = "mock-interview-answer-system.md";
 
     private final MaterialParseService materialParseService;
     private final ResumeOutlineExtractor resumeOutlineExtractor;
+    private final ResumeQuestionFocusExtractor resumeQuestionFocusExtractor;
     private final ResumeInterviewProgressPlanner resumeInterviewProgressPlanner;
     private final PromptTemplateService promptTemplateService;
     private final LlmClient llmClient;
@@ -35,12 +36,14 @@ public class MockInterviewServiceImpl implements MockInterviewService {
     public MockInterviewServiceImpl(
             MaterialParseService materialParseService,
             ResumeOutlineExtractor resumeOutlineExtractor,
+            ResumeQuestionFocusExtractor resumeQuestionFocusExtractor,
             ResumeInterviewProgressPlanner resumeInterviewProgressPlanner,
             PromptTemplateService promptTemplateService,
             LlmClient llmClient
     ) {
         this.materialParseService = materialParseService;
         this.resumeOutlineExtractor = resumeOutlineExtractor;
+        this.resumeQuestionFocusExtractor = resumeQuestionFocusExtractor;
         this.resumeInterviewProgressPlanner = resumeInterviewProgressPlanner;
         this.promptTemplateService = promptTemplateService;
         this.llmClient = llmClient;
@@ -53,7 +56,7 @@ public class MockInterviewServiceImpl implements MockInterviewService {
                 # 候选人材料
                 %s
 
-                # 简历顺序大纲
+                # 简历顺序大纲（专业技能优先）
                 %s
 
                 # 简历推进状态
@@ -110,7 +113,9 @@ public class MockInterviewServiceImpl implements MockInterviewService {
     private String buildMaterialContext(TaskParseResultResponse parseResult) {
         StringBuilder builder = new StringBuilder();
         builder.append("任务ID: ").append(parseResult.taskId()).append('\n');
-        builder.append("简历文本:\n").append(limit(parseResult.resume().rawText(), MAX_RESUME_CONTEXT_CHARS)).append("\n\n");
+        builder.append("简历面试关注内容（专业技能优先，已排除教育经历、获奖证书、校园经历、个人信息等低相关内容）:\n")
+                .append(resumeQuestionFocusExtractor.extractForPrompt(parseResult.resume().rawText()))
+                .append("\n\n");
         if (parseResult.jd() != null && StringUtils.hasText(parseResult.jd().rawText())) {
             builder.append("目标岗位 JD:\n")
                     .append(limit(parseResult.jd().rawText(), 3000))
@@ -130,7 +135,7 @@ public class MockInterviewServiceImpl implements MockInterviewService {
     }
 
     private String buildResumeOutlineContext(TaskParseResultResponse parseResult) {
-        return resumeOutlineExtractor.formatForPrompt(parseResult.resume().rawText());
+        return resumeQuestionFocusExtractor.extractForPrompt(parseResult.resume().rawText());
     }
 
     private String buildResumeProgressContext(

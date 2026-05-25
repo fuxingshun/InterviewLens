@@ -8,5 +8,11 @@ public interface QuestionBankService {
 
     List<QuestionBankGroupResponse> generateQuestionBank(String taskId, QuestionGenerateRequest request);
 
+    List<QuestionBankGroupResponse> generateQuestionBank(
+            String taskId,
+            QuestionGenerateRequest request,
+            QuestionBankGenerationListener listener
+    );
+
     List<QuestionBankGroupResponse> getQuestionBank(String taskId);
 }

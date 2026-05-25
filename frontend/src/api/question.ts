@@ -1,5 +1,6 @@
 import { request } from './request'
 import type {
+  QuestionBankGenerationJob,
   QuestionBankGroup,
   QuestionDetail,
   QuestionGenerateOptions,
@@ -27,6 +28,26 @@ export async function generateQuestionBank(taskId: string, options: QuestionGene
     options,
   )
   return response.data.data
+}
+
+export async function startQuestionBankGeneration(taskId: string, options: QuestionGenerateOptions = {}) {
+  const response = await request.post<ApiResponse<QuestionBankGenerationJob>>(
+    `/tasks/${taskId}/question-bank/generation-jobs`,
+    options,
+  )
+  return response.data.data
+}
+
+export function openQuestionBankGenerationStream(taskId: string, jobId: string) {
+  const baseUrl = request.defaults.baseURL ?? '/api'
+  const normalizedBase = baseUrl.endsWith('/') ? baseUrl.slice(0, -1) : baseUrl
+  return new EventSource(`${normalizedBase}/tasks/${taskId}/question-bank/generation-stream/${jobId}`)
+}
+
+export function questionBankMarkdownDownloadUrl(taskId: string, jobId: string) {
+  const baseUrl = request.defaults.baseURL ?? '/api'
+  const normalizedBase = baseUrl.endsWith('/') ? baseUrl.slice(0, -1) : baseUrl
+  return `${normalizedBase}/tasks/${taskId}/question-bank/markdown-download/${jobId}`
 }
 
 export async function getQuestionBank(taskId: string) {

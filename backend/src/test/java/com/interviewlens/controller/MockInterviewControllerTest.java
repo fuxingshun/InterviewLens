@@ -268,7 +268,8 @@ class MockInterviewControllerTest {
         String secondPrompt = userPrompt.getAllValues().get(1);
         assertThat(secondPrompt)
                 .contains("# 简历推进状态")
-                .contains("projectOrder=1")
+                .contains("sectionType: SKILLS")
+                .contains("projectOrder: -")
                 .contains("当前主题追问轮次: 第 2 轮")
                 .contains("上一轮回答偏泛: 是")
                 .contains("必须继续追问当前主题");
@@ -344,14 +345,15 @@ class MockInterviewControllerTest {
         verify(llmClient).generate(systemPrompt.capture(), contains("Redis 做库存扣减"));
 
         assertThat(systemPrompt.getValue())
-                .contains("按简历中的先后顺序推进")
+                .contains("开场或新主题优先从专业技能切入")
+                .contains("技能使用场景 -> 项目/工作解决的问题 -> 最难点")
                 .contains("优先基于候选人的上一轮回答继续追问")
                 .contains("每个核心主题通常追问 1 到 3 轮")
                 .contains("不要像清单一样把材料要点逐条扫完");
     }
 
     @Test
-    void questionUserPromptIncludesResumeOutlineInResumeOrder() throws Exception {
+    void questionUserPromptUsesFocusedResumeOutlineWithSkillsFirst() throws Exception {
         String taskId = "task-ordered-resume";
         when(materialParseService.getParseResult(taskId)).thenReturn(new TaskParseResultResponse(
                 taskId,
@@ -375,7 +377,7 @@ class MockInterviewControllerTest {
                 List.of(),
                 Instant.now()
         ));
-        when(llmClient.generate(anyString(), anyString())).thenReturn("你先介绍一下你的教育背景和第一段工作经历。");
+        when(llmClient.generate(anyString(), anyString())).thenReturn("你先介绍一下第一段工作经历。");
 
         mockMvc.perform(post("/api/tasks/{taskId}/mock-interview/messages", taskId)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -391,9 +393,11 @@ class MockInterviewControllerTest {
 
         String prompt = userPrompt.getValue();
         assertThat(prompt).contains("# 简历顺序大纲");
-        assertThat(prompt.indexOf("1. 教育经历")).isLessThan(prompt.indexOf("2. 工作经历"));
-        assertThat(prompt.indexOf("2. 工作经历")).isLessThan(prompt.indexOf("3. 项目经历"));
-        assertThat(prompt.indexOf("3. 项目经历")).isLessThan(prompt.indexOf("4. 技能栈"));
+        assertThat(prompt)
+                .contains("工作经历", "项目经历", "技能栈", "Java", "Spring Boot", "Redis")
+                .doesNotContain("北京某大学");
+        assertThat(prompt.indexOf("技能栈")).isLessThan(prompt.indexOf("工作经历"));
+        assertThat(prompt.indexOf("工作经历")).isLessThan(prompt.indexOf("项目经历"));
     }
 
     @Test
@@ -422,8 +426,8 @@ class MockInterviewControllerTest {
         verify(llmClient).generate(anyString(), userPrompt.capture());
 
         assertThat(userPrompt.getValue())
-                .contains("当前简历主题: AI Agent 工具平台")
-                .contains("projectOrder: 2")
+                .contains("当前简历主题: 订单系统项目")
+                .contains("projectOrder: 1")
                 .contains("当前主题追问轮次: 第 1 轮")
                 .contains("可以进入简历中的下一个主题");
     }
@@ -484,6 +488,31 @@ class MockInterviewControllerTest {
     }
 
     @Test
+    void answerDraftPromptUsesFocusedResumeContext() throws Exception {
+        String taskId = "task-answer-focus";
+        when(materialParseService.getParseResult(taskId)).thenReturn(parseResultWithEducationAndAwards(taskId));
+        when(llmClient.generate(anyString(), anyString()))
+                .thenReturn("我会围绕题库生成链路说明自己的职责、上下文过滤方案和质量验证方式。");
+
+        mockMvc.perform(post("/api/tasks/{taskId}/mock-interview/answer-draft", taskId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "question": "你负责的题库生成链路是怎么设计的？",
+                                  "messages": []
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.content", containsString("题库生成链路")));
+
+        ArgumentCaptor<String> userPrompt = ArgumentCaptor.forClass(String.class);
+        verify(llmClient).generate(anyString(), userPrompt.capture());
+        assertThat(userPrompt.getValue())
+                .contains("简历面试关注内容", "专业技能", "工作经历", "项目经历", "题库生成链路")
+                .doesNotContain("清华大学", "国家奖学金", "优秀毕业生");
+    }
+
+    @Test
     void answerPromptGuidesOralFrameworkForGeneralTechnicalQuestions() throws Exception {
         String taskId = "task-1";
         when(materialParseService.getParseResult(taskId)).thenReturn(parseResult(taskId));
@@ -509,7 +538,8 @@ class MockInterviewControllerTest {
                 .contains("解释核心机制")
                 .contains("结合自己的项目或简历说用法")
                 .contains("补充坑点或边界")
-                .contains("像真实面试里可以直接说出口");
+                .contains("像真实面试里可以直接说出口")
+                .contains("回答必须拆成 2 到 4 个短段落");
     }
 
     private static TaskParseResultResponse parseResult(String taskId) {
@@ -548,6 +578,44 @@ class MockInterviewControllerTest {
                 ),
                 null,
                 List.of(),
+                Instant.now()
+        );
+    }
+
+    private static TaskParseResultResponse parseResultWithEducationAndAwards(String taskId) {
+        return new TaskParseResultResponse(
+                taskId,
+                new ResumeParseResponse(
+                        "resume-focus",
+                        """
+                                基本信息
+                                张三，电话 13800000000
+
+                                教育经历
+                                清华大学 软件工程 本科 GPA 3.9
+
+                                获奖经历
+                                国家奖学金，优秀毕业生
+
+                                专业技能
+                                Java, Spring Boot, Redis, MySQL, RAG, Prompt 工程
+
+                                工作经历
+                                AI 应用开发实习，负责模型调用封装、提示词模板和异步任务状态管理。
+
+                                项目经历
+                                智能面试系统，负责题库生成链路、参考答案生成、JSON 结构化解析和兜底策略。
+                                """
+                ),
+                null,
+                List.of(new SourcePackageParseResponse(
+                        "source-focus",
+                        "interview-lens",
+                        6,
+                        0,
+                        List.of("backend/src/main/java/com/interviewlens/service/impl/MockInterviewServiceImpl.java"),
+                        List.of()
+                )),
                 Instant.now()
         );
     }

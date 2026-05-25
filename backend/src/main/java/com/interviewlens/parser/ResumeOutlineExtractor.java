@@ -144,6 +144,16 @@ public class ResumeOutlineExtractor {
         if (isAny(normalized, "自我评价", "个人评价", "summary", "profile")) {
             return new SectionHeading("SELF_EVALUATION", line);
         }
+        if (isAny(normalized, "获奖经历", "获奖情况", "荣誉奖项", "奖项荣誉", "荣誉", "奖学金",
+                "awards", "honors", "scholarships")) {
+            return new SectionHeading("AWARDS", line);
+        }
+        if (isAny(normalized, "证书", "资格证书", "认证证书", "certificates", "certifications")) {
+            return new SectionHeading("CERTIFICATES", line);
+        }
+        if (isAny(normalized, "校园经历", "社团经历", "学生工作", "校园活动", "campus experience")) {
+            return new SectionHeading("CAMPUS_EXPERIENCE", line);
+        }
         return null;
     }
 
